@@ -1,0 +1,135 @@
+package ledger
+
+import (
+	"crypto/ed25519"
+	"maps"
+	"math"
+	"slices"
+	"testing"
+)
+
+const testChain = "local-1"
+
+func TestExecuteBlockTransferAndReplay(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	sender := addressForKey(key)
+	recipient := Address(decodeHex(t, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+	snapshot := State{sender: {Balance: 100}}
+	transfer := signedTransfer(t, key, testChain, recipient, 10, 0)
+	transactions := [][]byte{transfer, transfer}
+
+	result := ExecuteBlock(testChain, snapshot, transactions)
+	if want := []Code{CodeOK, CodeInvalidNonce}; !slices.Equal(result.Codes, want) {
+		t.Fatalf("codes = %v, want %v", result.Codes, want)
+	}
+	confirmed := State{sender: {Balance: 90, Nonce: 1}, recipient: {Balance: 10}}
+	if !maps.Equal(result.Changes, confirmed) {
+		t.Fatalf("changes = %v, want %v", result.Changes, confirmed)
+	}
+	if !maps.Equal(snapshot, State{sender: {Balance: 100}}) {
+		t.Fatalf("input snapshot changed: %v", snapshot)
+	}
+	wantHash := [32]byte(decodeHex(t, "d02489be6334d5992de7d6de59a8d0eecc9dd64e875e266857f913acafbbfbe6"))
+	if result.AppHash != wantHash || confirmed.Hash() != wantHash {
+		t.Fatalf("block hash = %x, confirmed state hash = %x, want %x", result.AppHash, confirmed.Hash(), wantHash)
+	}
+	repeated := ExecuteBlock(testChain, snapshot, transactions)
+	if repeated.AppHash != result.AppHash || !slices.Equal(repeated.Codes, result.Codes) || !maps.Equal(repeated.Changes, result.Changes) {
+		t.Fatalf("repeated execution = %+v, want %+v", repeated, result)
+	}
+	if replay := ExecuteBlock(testChain, confirmed, [][]byte{transfer}); replay.Codes[0] != CodeInvalidNonce || len(replay.Changes) != 0 || replay.AppHash != wantHash {
+		t.Fatalf("replay against confirmed state = %+v", replay)
+	}
+}
+
+func TestExecuteBlockUsesPriorTransfers(t *testing.T) {
+	firstKey := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	secondKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	first, second, third := addressForKey(firstKey), addressForKey(secondKey), Address{3}
+	transactions := [][]byte{
+		signedTransfer(t, secondKey, testChain, third, 4, 0),
+		signedTransfer(t, firstKey, testChain, second, 10, 0),
+		signedTransfer(t, secondKey, testChain, third, 4, 0),
+		signedTransfer(t, firstKey, testChain, third, 1, 1),
+	}
+	untouched := Address{7}
+	initial := State{first: {Balance: 100}, untouched: {Balance: 20}}
+	result := ExecuteBlock(testChain, initial, transactions)
+	want := State{first: {Balance: 89, Nonce: 2}, second: {Balance: 6, Nonce: 1}, third: {Balance: 5}}
+	if !maps.Equal(result.Changes, want) || !slices.Equal(result.Codes, []Code{CodeInsufficientFunds, CodeOK, CodeOK, CodeOK}) {
+		t.Fatalf("execution = %+v, want changes %v", result, want)
+	}
+	want[untouched] = initial[untouched]
+	if result.AppHash != want.Hash() {
+		t.Fatalf("app hash = %x, want %x", result.AppHash, want.Hash())
+	}
+}
+
+func TestExecuteBlockRejectedTransfers(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	sender, recipient := addressForKey(key), Address{1}
+	initial := State{sender: {Balance: 100}}
+	valid := signedTransfer(t, key, testChain, recipient, 10, 0)
+	badSignature := slices.Clone(valid)
+	badSignature[len(badSignature)-1] ^= 1
+	alteredAmount := slices.Clone(valid)
+	lastAmountByte := len(alteredAmount) - ed25519.SignatureSize - 8 - 1
+	alteredAmount[lastAmountByte] ^= 1
+	for _, test := range []struct {
+		name  string
+		state State
+		data  []byte
+		code  Code
+	}{
+		{"malformed", initial, valid[:len(valid)-1], CodeInvalidFormat},
+		{"wrong chain", initial, signedTransfer(t, key, "other", recipient, 10, 0), CodeWrongChain},
+		{"bad signature", initial, badSignature, CodeInvalidSignature},
+		{"altered amount", initial, alteredAmount, CodeInvalidSignature},
+		{"zero amount", initial, signedTransfer(t, key, testChain, recipient, 0, 0), CodeInvalidAmount},
+		{"negative amount", initial, signedTransfer(t, key, testChain, recipient, -1, 0), CodeInvalidAmount},
+		{"self transfer", initial, signedTransfer(t, key, testChain, sender, 10, 0), CodeSelfTransfer},
+		{"future nonce", initial, signedTransfer(t, key, testChain, recipient, 10, 1), CodeInvalidNonce},
+		{"negative nonce", initial, signedTransfer(t, key, testChain, recipient, 10, -1), CodeInvalidNonce},
+		{"insufficient funds", initial, signedTransfer(t, key, testChain, recipient, 101, 0), CodeInsufficientFunds},
+		{"unknown sender", nil, valid, CodeInsufficientFunds},
+		{"balance overflow", State{sender: {Balance: 100}, recipient: {Balance: math.MaxInt64 - 9}}, valid, CodeOverflow},
+		{"nonce overflow", State{sender: {Balance: 100, Nonce: math.MaxInt64}}, signedTransfer(t, key, testChain, recipient, 10, math.MaxInt64), CodeOverflow},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := maps.Clone(test.state)
+			result := ExecuteBlock(testChain, test.state, [][]byte{test.data})
+			if result.Codes[0] != test.code || len(result.Changes) != 0 || result.AppHash != before.Hash() || !maps.Equal(test.state, before) {
+				t.Fatalf("execution = %+v, want code %d and unchanged state", result, test.code)
+			}
+		})
+	}
+}
+
+func TestExecuteBlockAllowsMaxInt64(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	sender, recipient := addressForKey(key), Address{1}
+	snapshot := State{sender: {Balance: 10, Nonce: math.MaxInt64 - 1}, recipient: {Balance: math.MaxInt64 - 10, Nonce: 7}}
+	transfer := signedTransfer(t, key, testChain, recipient, 10, math.MaxInt64-1)
+	result := ExecuteBlock(testChain, snapshot, [][]byte{transfer})
+	want := State{sender: {Nonce: math.MaxInt64}, recipient: {Balance: math.MaxInt64, Nonce: 7}}
+	if result.Codes[0] != CodeOK || !maps.Equal(result.Changes, want) || result.AppHash != want.Hash() {
+		t.Fatalf("execution = %+v, want changes %v", result, want)
+	}
+}
+
+func addressForKey(key ed25519.PrivateKey) Address {
+	return AddressFromPublicKey([ed25519.PublicKeySize]byte(key.Public().(ed25519.PublicKey)))
+}
+
+func signedTransfer(t *testing.T, key ed25519.PrivateKey, chainID string, recipient Address, amount, nonce int64) []byte {
+	t.Helper()
+	tx := Transaction{Version: TransactionVersion, ChainID: chainID, Recipient: recipient, Amount: amount, Nonce: nonce}
+	if err := tx.Sign(key); err != nil {
+		t.Fatal(err)
+	}
+	data, err := tx.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
