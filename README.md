@@ -6,21 +6,50 @@
 
 ## Запуск одного узла
 
-Соберите `bcnode` и инициализируйте каталог `.bcnode`. В нём CometBFT хранит конфигурацию, genesis, ключи и блоки этого узла. Для системного Go в Fedora 43 переменная `GOTOOLCHAIN=auto` разрешает загрузить версию компилятора из `go.mod`.
+Соберите `bcnode` и `bcctl`, затем инициализируйте каталог узла. Для системного Go в Fedora 43 переменная `GOTOOLCHAIN=auto` разрешает загрузить версию компилятора из `go.mod`.
 
 ```sh
 GOTOOLCHAIN=auto go build ./cmd/bcnode
+GOTOOLCHAIN=auto go build ./cmd/bcctl
 ./bcnode init --home .bcnode
+```
+
+### Начальные балансы
+
+Перед первым запуском создайте два ключа и внесите адрес отправителя с балансом 100 в `app_state.accounts` файла `.bcnode/config/genesis.json`. Следующие команды используют `jq`. Для новой сети выберите свежий каталог узла, если `.bcnode` уже запускался.
+
+```sh
+mkdir -p .bcctl
+sender=$(./bcctl keygen --out .bcctl/sender.key)
+recipient=$(./bcctl keygen --out .bcctl/recipient.key)
+
+genesis=.bcnode/config/genesis.json
+jq --arg address "$sender" '.app_state = {accounts: [{address: $address, balance: 100}]}' \
+  "$genesis" > "$genesis.tmp" && mv "$genesis.tmp" "$genesis"
+```
+
+Запустите узел в другом терминале.
+
+```sh
 ./bcnode start --home .bcnode --p2p.laddr tcp://127.0.0.1:26656
 ```
 
-Минимальное ABCI-приложение работает в одном процессе с CometBFT. Узел выпускает пустые блоки и отклоняет транзакции до подключения логики переводов.
+У каждого счёта в genesis 32-байтный адрес в hex, целый неотрицательный баланс и начальный `nonce` 0. Для новой сети с пустыми счетами задайте `"app_state": {"accounts": []}`. Прежний genesis без `app_state` сохраняет совместимость с цепочкой пустых блоков. `bcctl keygen` создаёт файл ключа с правами `0600` и печатает адрес.
 
-Из другого терминала запросите статус дважды с интервалом в несколько секунд. Поле `result.sync_info.latest_block_height` должно увеличиться.
+### Перевод и проверка
+
+Вернитесь в терминал, где задали `sender` и `recipient`.
 
 ```sh
-curl -fsS http://127.0.0.1:26657/status
-curl -fsS 'http://127.0.0.1:26657/block?height=1'
+./bcctl status
+./bcctl balance "$sender"
+./bcctl balance "$recipient"
+./bcctl transfer --key .bcctl/sender.key --to "$recipient" --amount 10
+./bcctl balance "$sender"
+./bcctl balance "$recipient"
+./bcctl tx HASH
 ```
 
-Остановите узел через `Ctrl+C` и повторите команду `start` с тем же `--home`. Сверьте `result.node_info.network` из `/status` и `result.block_id.hash` из `/block?height=1` со значениями до остановки. Высота должна вырасти выше последней высоты перед остановкой.
+Вместо `HASH` подставьте хеш из вывода `transfer`. После подтверждения отправитель увидит баланс 90 и `nonce=1`, а получатель — баланс 10 и `nonce=0`. При истечении времени ожидания `transfer` печатает хеш со статусом `unknown`. Позже результат можно получить через `bcctl tx`. Для другого RPC используйте `--rpc URL`.
+
+Остановите узел через `Ctrl+C` и снова выполните `start` с тем же `--home`. Снова запросите оба баланса и транзакцию по хешу. Счета, текущая высота и `AppHash` хранятся в `.bcnode/data/application.sqlite`, транзакции по хешу ищутся в индексе CometBFT `kv`, включённом по умолчанию.
