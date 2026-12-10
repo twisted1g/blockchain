@@ -11,8 +11,8 @@ import (
 )
 
 type Account struct {
-	Balance int64
-	Nonce   int64 // nonce required on the next outgoing transfer
+	Balance int64 `json:"balance"`
+	Nonce   int64 `json:"nonce"` // nonce required on the next outgoing transfer
 }
 
 // State is a snapshot of accounts with nonnegative balances and nonces.
@@ -31,6 +31,36 @@ const (
 	CodeInsufficientFunds
 	CodeOverflow
 )
+
+func (code Code) String() string {
+	switch code {
+	case CodeOK:
+		return "ok"
+	case CodeInvalidFormat:
+		return "invalid transaction format"
+	case CodeWrongChain:
+		return "wrong chain ID"
+	case CodeInvalidSignature:
+		return "invalid signature"
+	case CodeInvalidAmount:
+		return "amount must be positive"
+	case CodeSelfTransfer:
+		return "sender and recipient must differ"
+	case CodeInvalidNonce:
+		return "incorrect nonce"
+	case CodeInsufficientFunds:
+		return "insufficient funds"
+	case CodeOverflow:
+		return "account balance or nonce would overflow"
+	default:
+		return "unknown transaction result"
+	}
+}
+
+// CheckTransfer runs the same validation as block execution against a snapshot.
+func CheckTransfer(chainID string, snapshot State, data []byte) Code {
+	return executeTransfer(chainID, snapshot, make(State, 2), data)
+}
 
 type BlockResult struct {
 	Changes State

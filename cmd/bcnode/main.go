@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 
-	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/cmd/cometbft/commands"
 	"github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/libs/cli"
@@ -13,6 +13,9 @@ import (
 	"github.com/cometbft/cometbft/p2p"
 	"github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/proxy"
+	"github.com/cometbft/cometbft/types"
+
+	"github.com/twisted1g/blockchain/internal/app"
 )
 
 func main() {
@@ -30,28 +33,41 @@ func newNode(cfg *config.Config, logger log.Logger) (*node.Node, error) {
 		return nil, fmt.Errorf("load node key: %w", err)
 	}
 
-	return node.NewNode(
+	if err := os.MkdirAll(cfg.DBDir(), 0o700); err != nil {
+		return nil, fmt.Errorf("create node data directory: %w", err)
+	}
+	application, err := app.Open(filepath.Join(cfg.DBDir(), "application.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+
+	n, err := node.NewNode(
 		cfg,
 		privval.LoadOrGenFilePV(cfg.PrivValidatorKeyFile(), cfg.PrivValidatorStateFile()),
 		nodeKey,
-		proxy.NewLocalClientCreator(emptyApplication{}),
-		node.DefaultGenesisDocProviderFunc(cfg),
+		proxy.NewLocalClientCreator(application),
+		validatedGenesis(cfg),
 		config.DefaultDBProvider,
 		node.DefaultMetricsProvider(cfg.Instrumentation),
 		logger,
 	)
+	if err != nil {
+		application.Close()
+		return nil, err
+	}
+	return n, nil
 }
 
-const codeTransfersUnavailable = 1
-
-type emptyApplication struct {
-	abci.BaseApplication
-}
-
-func (emptyApplication) CheckTx(context.Context, *abci.RequestCheckTx) (*abci.ResponseCheckTx, error) {
-	return &abci.ResponseCheckTx{Code: codeTransfersUnavailable, Log: "transfers are not implemented"}, nil
-}
-
-func (emptyApplication) InsertTx(context.Context, *abci.RequestInsertTx) (*abci.ResponseInsertTx, error) {
-	return &abci.ResponseInsertTx{Code: codeTransfersUnavailable}, nil
+func validatedGenesis(cfg *config.Config) node.GenesisDocProvider {
+	load := node.DefaultGenesisDocProviderFunc(cfg)
+	return func() (*types.GenesisDoc, error) {
+		genesis, err := load()
+		if err != nil {
+			return nil, err
+		}
+		if err := app.ValidateGenesis(genesis.AppState); err != nil {
+			return nil, err
+		}
+		return genesis, nil
+	}
 }

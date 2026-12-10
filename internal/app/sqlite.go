@@ -1,0 +1,140 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/twisted1g/blockchain/internal/ledger"
+)
+
+type store struct {
+	db *sql.DB
+}
+
+func openStore(path string) (*store, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`
+		CREATE TABLE IF NOT EXISTS accounts (
+			address BLOB PRIMARY KEY CHECK (length(address) = 32),
+			balance INTEGER NOT NULL CHECK (balance >= 0),
+			nonce INTEGER NOT NULL CHECK (nonce >= 0)
+		) WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS committed_block (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			chain_id TEXT NOT NULL CHECK (length(chain_id) > 0),
+			height INTEGER NOT NULL CHECK (height > 0),
+			app_hash BLOB CHECK (length(app_hash) = 32)
+		);
+	`)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize SQLite state: %w", err)
+	}
+	return &store{db: db}, nil
+}
+
+func (store *store) load(app *Application) error {
+	tx, err := store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	err = tx.QueryRow("SELECT chain_id, height, app_hash FROM committed_block WHERE id = 1").
+		Scan(&app.chainID, &app.height, &app.appHash)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	rows, err := tx.Query("SELECT address, balance, nonce FROM accounts")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	app.state = make(ledger.State)
+	for rows.Next() {
+		var address []byte
+		var account ledger.Account
+		if err := rows.Scan(&address, &account.Balance, &account.Nonce); err != nil {
+			return err
+		}
+		if len(address) != len(ledger.Address{}) {
+			return errors.New("invalid stored address")
+		}
+		app.state[ledger.Address(address)] = account
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(app.appHash) != 0 {
+		hash := app.state.Hash()
+		if !bytes.Equal(hash[:], app.appHash) {
+			return errors.New("stored accounts do not match the committed AppHash")
+		}
+	} else if len(app.state) != 0 {
+		return errors.New("stored accounts are missing a committed AppHash")
+	}
+	return tx.Commit()
+}
+
+func (store *store) save(ctx context.Context, chainID string, previousHeight int64, block *pendingBlock, changes ledger.State) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if previousHeight == 0 {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO committed_block (id, chain_id, height, app_hash) VALUES (1, ?, ?, ?)
+		`, chainID, block.height, block.appHash)
+	} else {
+		var updated sql.Result
+		updated, err = tx.ExecContext(ctx, `
+			UPDATE committed_block SET height = ?, app_hash = ?
+			WHERE id = 1 AND height = ? AND chain_id = ?
+		`, block.height, block.appHash, previousHeight, chainID)
+		if err == nil {
+			var count int64
+			count, err = updated.RowsAffected()
+			if err == nil && count != 1 {
+				return errors.New("committed block changed in SQLite")
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if len(changes) > 0 {
+		writeAccount, err := tx.PrepareContext(ctx, `
+			INSERT INTO accounts (address, balance, nonce) VALUES (?, ?, ?)
+			ON CONFLICT(address) DO UPDATE SET balance = excluded.balance, nonce = excluded.nonce
+		`)
+		if err != nil {
+			return err
+		}
+		defer writeAccount.Close()
+		for address, account := range changes {
+			if _, err := writeAccount.ExecContext(ctx, address[:], account.Balance, account.Nonce); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}

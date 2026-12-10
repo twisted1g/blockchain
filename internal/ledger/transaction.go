@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"math"
 	"unicode/utf8"
@@ -18,6 +19,21 @@ const (
 var ErrTransactionFormat = errors.New("invalid transaction format")
 
 type Address [sha256.Size]byte
+
+func ParseAddress(text string) (Address, error) {
+	var address Address
+	if len(text) != hex.EncodedLen(len(address)) {
+		return address, errors.New("address must contain 64 hexadecimal digits")
+	}
+	if _, err := hex.Decode(address[:], []byte(text)); err != nil {
+		return Address{}, errors.New("address must contain 64 hexadecimal digits")
+	}
+	return address, nil
+}
+
+func (address Address) String() string {
+	return hex.EncodeToString(address[:])
+}
 
 func AddressFromPublicKey(publicKey [ed25519.PublicKeySize]byte) Address {
 	return sha256.Sum256(publicKey[:])
