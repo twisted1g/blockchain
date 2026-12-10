@@ -22,7 +22,7 @@ func main() {
 	root := commands.RootCmd
 	root.Use = "bcnode"
 	root.Short = "Run a local blockchain node"
-	root.AddCommand(commands.InitFilesCmd, commands.NewRunNodeCmd(newNode))
+	root.AddCommand(commands.InitFilesCmd, commands.TestnetFilesCmd, commands.NewRunNodeCmd(newNode))
 
 	cli.PrepareBaseCmd(root, "BCNODE", ".bcnode").Execute()
 }

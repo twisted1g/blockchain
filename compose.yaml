@@ -1,0 +1,44 @@
+x-validator: &validator
+  image: ${COMPOSE_PROJECT_NAME:-blockchain}-node:local
+  pull_policy: never
+  command: [start, --home, /node/home, --rpc.laddr, "tcp://0.0.0.0:26657"]
+  depends_on:
+    init:
+      condition: service_completed_successfully
+
+services:
+  init:
+    image: ${COMPOSE_PROJECT_NAME:-blockchain}-node:local
+    build: .
+    entrypoint: [sh, /usr/local/bin/init-testnet]
+    environment:
+      BC_GENESIS_ADDRESS: ${BC_GENESIS_ADDRESS:-}
+    volumes:
+      - bootstrap:/bootstrap
+      - node0:/nodes/node0
+      - node1:/nodes/node1
+      - node2:/nodes/node2
+      - node3:/nodes/node3
+  node0:
+    <<: *validator
+    volumes: [node0:/node]
+    ports: ["127.0.0.1:${BC_RPC_PORT_0-26657}:26657"]
+  node1:
+    <<: *validator
+    volumes: [node1:/node]
+    ports: ["127.0.0.1:${BC_RPC_PORT_1-26667}:26657"]
+  node2:
+    <<: *validator
+    volumes: [node2:/node]
+    ports: ["127.0.0.1:${BC_RPC_PORT_2-26677}:26657"]
+  node3:
+    <<: *validator
+    volumes: [node3:/node]
+    ports: ["127.0.0.1:${BC_RPC_PORT_3-26687}:26657"]
+
+volumes:
+  bootstrap:
+  node0:
+  node1:
+  node2:
+  node3:

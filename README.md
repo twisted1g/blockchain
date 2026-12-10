@@ -4,6 +4,29 @@
 
 [План разработки](PLAN.md) · [Функции](FEATURES.md)
 
+## Запуск четырёх валидаторов
+
+Для первого запуска с Docker Compose соберите `bcctl` и создайте два ключа. Сеть выдаст первому адресу 100 тестовых единиц через общий `genesis.json`. У каждого из четырёх валидаторов свой ключ голосования, ключ P2P и том с данными.
+
+```sh
+GOTOOLCHAIN=auto go build ./cmd/bcctl
+mkdir -p .bcctl
+BC_GENESIS_ADDRESS=$(./bcctl keygen --out .bcctl/testnet-sender.key)
+export BC_GENESIS_ADDRESS
+recipient=$(./bcctl keygen --out .bcctl/testnet-recipient.key)
+docker compose up -d --build
+```
+
+RPC узлов `node0`–`node3` доступен на `127.0.0.1` через порты `26657`, `26667`, `26677` и `26687` соответственно. Связь между валидаторами идёт по сети Compose. Когда `./bcctl status` покажет высоту больше нуля, отправьте перевод и прочитайте баланс на другом узле.
+
+```sh
+./bcctl transfer --key .bcctl/testnet-sender.key --to "$recipient" --amount 10
+./bcctl balance "$BC_GENESIS_ADDRESS"
+./bcctl --rpc http://127.0.0.1:26667 balance "$recipient"
+```
+
+Ожидаемые балансы — 90 у отправителя и 10 у получателя. `docker compose down` останавливает сеть и сохраняет тома. Для повторного запуска выполните `docker compose up -d`. Адрес начального счёта уже записан в genesis, поэтому `BC_GENESIS_ADDRESS` при повторном запуске можно не задавать.
+
 ## Запуск одного узла
 
 Соберите `bcnode` и `bcctl`, затем инициализируйте каталог узла. Для системного Go в Fedora 43 переменная `GOTOOLCHAIN=auto` разрешает загрузить версию компилятора из `go.mod`.
