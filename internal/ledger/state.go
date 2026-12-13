@@ -77,9 +77,11 @@ func ExecuteBlock(chainID string, snapshot State, transactions [][]byte) BlockRe
 		codes[i] = executeTransfer(chainID, snapshot, changes, data)
 	}
 
-	state := make(State, len(snapshot))
-	maps.Copy(state, snapshot)
-	maps.Copy(state, changes)
+	state := snapshot
+	if len(changes) > 0 {
+		state = maps.Clone(snapshot)
+		maps.Copy(state, changes)
+	}
 	return BlockResult{Changes: changes, Codes: codes, AppHash: state.Hash()}
 }
 

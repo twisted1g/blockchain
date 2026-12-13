@@ -72,7 +72,7 @@ func (tx *Transaction) Sign(privateKey ed25519.PrivateKey) error {
 	}
 
 	signed := *tx
-	copy(signed.SenderKey[:], privateKey[ed25519.SeedSize:])
+	copy(signed.SenderKey[:], privateKey.Public().(ed25519.PublicKey))
 	data, err := signed.SigningBytes()
 	if err != nil {
 		return err

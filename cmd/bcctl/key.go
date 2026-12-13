@@ -61,5 +61,6 @@ func readKey(filename string) (ed25519.PrivateKey, error) {
 }
 
 func keyAddress(key ed25519.PrivateKey) ledger.Address {
-	return ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(key[ed25519.SeedSize:]))
+	publicKey := key.Public().(ed25519.PublicKey)
+	return ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(publicKey))
 }
