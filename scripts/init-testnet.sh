@@ -2,53 +2,83 @@
 set -eu
 umask 077
 
-nodes="node0 node1 node2 node3"
-address=${BC_GENESIS_ADDRESS:-}
-staging=
-trap 'if [ -n "$staging" ]; then rm -rf -- "$staging"; fi' EXIT
+bootstrap=/bootstrap/testnet
+wallet_key=/wallet/sender.key
 
-if [ ! -d /bootstrap/testnet ]; then
-    if ! jq -ne --arg address "$address" \
-        '$address | length == 64 and (test("[^0-9a-fA-F]") | not)' >/dev/null; then
-        echo "Set BC_GENESIS_ADDRESS to the address of the funded wallet" >&2
-        exit 1
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+create_wallet() (
+    staging=$(mktemp -d /wallet/.init.XXXXXX)
+    trap 'rm -rf -- "$staging"' EXIT
+
+    address=$(bcctl keygen --out "$staging/sender.key")
+    mv "$staging/sender.key" "$wallet_key"
+    printf '%s\n' "$address"
+)
+
+funded_address() {
+    if [ -n "${BC_GENESIS_ADDRESS:-}" ]; then
+        jq -ner --arg address "$BC_GENESIS_ADDRESS" \
+            '$address | select(test("^[0-9a-fA-F]{64}$")) | ascii_downcase' ||
+            fail "BC_GENESIS_ADDRESS must be a 64-digit hexadecimal address"
+    elif [ -f "$wallet_key" ]; then
+        bcctl address --key "$wallet_key"
+    else
+        create_wallet
     fi
+}
+
+create_testnet() (
+    address=$1
+    shift
     staging=$(mktemp -d /bootstrap/.init.XXXXXX)
-    bcnode testnet --home "$staging/comet" --o "$staging/testnet" --v 4
-    jq --arg address "$address" \
-        '.app_state = {accounts: [{address: ($address | ascii_downcase), balance: 100}]}' \
-        "$staging/testnet/node0/config/genesis.json" > "$staging/genesis.json"
-    for node in $nodes; do
+    trap 'rm -rf -- "$staging"' EXIT
+
+    bcnode testnet --home "$staging/comet" --o "$staging/testnet" --v "$#"
+    genesis="$staging/testnet/node0/config/genesis.json"
+    jq --arg address "$address" '.app_state = {accounts: [{address: $address, balance: 100}]}' \
+        "$genesis" > "$staging/genesis.json"
+    for node do
         cp "$staging/genesis.json" "$staging/testnet/$node/config/genesis.json"
     done
-    mv "$staging/testnet" /bootstrap/testnet
-    rm -rf -- "$staging"
-    staging=
-fi
+    mv "$staging/testnet" "$bootstrap"
+)
 
-if [ -n "$address" ] && ! jq -e --arg address "$address" \
-    '.app_state.accounts[0].address == ($address | ascii_downcase)' \
-    /bootstrap/testnet/node0/config/genesis.json >/dev/null; then
-    echo "BC_GENESIS_ADDRESS differs from the existing testnet genesis" >&2
-    exit 1
-fi
-
-for node in $nodes; do
-    source="/bootstrap/testnet/$node"
-    destination="/nodes/$node/home"
-    if [ -d "$destination" ]; then
-        cmp "$source/config/genesis.json" "$destination/config/genesis.json"
-        cmp "$source/config/priv_validator_key.json" "$destination/config/priv_validator_key.json"
-        cmp "$source/config/node_key.json" "$destination/config/node_key.json"
-    elif [ -e /bootstrap/ready ]; then
-        echo "Missing $node home for an initialized testnet. Restore its volume before starting." >&2
-        exit 1
-    else
-        staging=$(mktemp -d "/nodes/$node/.init.XXXXXX")
-        cp -R "$source/." "$staging/"
-        mv "$staging" "$destination"
-        staging=
+install_node() (
+    node=$1
+    template="$bootstrap/$node"
+    node_home="/nodes/$node/home"
+    if [ -d "$node_home" ]; then
+        for file in genesis.json priv_validator_key.json node_key.json; do
+            cmp "$template/config/$file" "$node_home/config/$file"
+        done
+        return
     fi
-done
 
+    if [ -e /bootstrap/ready ]; then
+        fail "Missing $node home for an initialized testnet. Restore its volume before starting."
+    fi
+    staging=$(mktemp -d "/nodes/$node/.init.XXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    cp -R "$template/." "$staging/"
+    mv "$staging" "$node_home"
+)
+
+set -- node0 node1 node2 node3
+if [ ! -d "$bootstrap" ]; then
+    address=$(funded_address)
+    create_testnet "$address" "$@"
+elif [ -n "${BC_GENESIS_ADDRESS:-}" ]; then
+    address=$(funded_address)
+    jq -e --arg address "$address" '.app_state.accounts[0].address == $address' \
+        "$bootstrap/node0/config/genesis.json" >/dev/null ||
+        fail "BC_GENESIS_ADDRESS differs from the existing testnet genesis"
+fi
+
+for node do
+    install_node "$node"
+done
 touch /bootstrap/ready

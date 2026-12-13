@@ -1,88 +1,53 @@
 # Учебный блокчейн
 
-Проект по разработке локального блокчейна на Go и CometBFT. Цель — запустить четыре валидатора на одном компьютере и проводить переводы через веб-кошелёк.
+Четыре валидатора [CometBFT](https://github.com/cometbft/cometbft) подтверждают переводы в локальной сети. Приложение на Go хранит состояние счетов в SQLite. Кошельки и переводы доступны через `bcctl`.
 
-[План разработки](PLAN.md) · [Функции](FEATURES.md)
+## Запуск
 
-## Запуск четырёх валидаторов
-
-Для первого запуска с Docker Compose соберите `bcctl` и создайте два ключа. Сеть выдаст первому адресу 100 тестовых единиц через общий `genesis.json`. У каждого из четырёх валидаторов свой ключ голосования, ключ P2P и том с данными.
+Из корня репозитория выполните команды с Docker и Docker Compose.
 
 ```sh
-GOTOOLCHAIN=auto go build ./cmd/bcctl
-mkdir -p .bcctl
-BC_GENESIS_ADDRESS=$(./bcctl keygen --out .bcctl/testnet-sender.key)
-export BC_GENESIS_ADDRESS
-recipient=$(./bcctl keygen --out .bcctl/testnet-recipient.key)
-docker compose up -d --build
+docker compose up --build --wait
+docker compose run --rm cli status
 ```
 
-RPC узлов `node0`–`node3` доступен на `127.0.0.1` через порты `26657`, `26667`, `26677` и `26687` соответственно. Связь между валидаторами идёт по сети Compose. Когда `./bcctl status` покажет высоту больше нуля, отправьте перевод и прочитайте баланс на другом узле.
+При первом запуске создаются общий `genesis.json`, ключи каждого узла и тестовый кошелёк с балансом 100 единиц. Ключ кошелька хранится в томе `wallet` по пути `/wallet/sender.key`.
+
+CLI подключается к `node0` по внутренней сети Compose. На хосте RPC слушает `127.0.0.1` на портах `26657`, `26667`, `26677` и `26687` для узлов с `node0` по `node3`. Порты можно задать через `BC_RPC_PORT_0`–`BC_RPC_PORT_3`.
+
+Если кошелёк уже есть, перед первым запуском задайте `BC_GENESIS_ADDRESS` с его публичным адресом. Начальный баланс будет зачислен на этот адрес.
+
+## Первый перевод
+
+Команды ниже используют автоматически созданный кошелёк. Для повторного запуска примера получите адрес существующего получателя командой `address --key /wallet/recipient.key` вместо `keygen`.
 
 ```sh
-./bcctl transfer --key .bcctl/testnet-sender.key --to "$recipient" --amount 10
-./bcctl balance "$BC_GENESIS_ADDRESS"
-./bcctl --rpc http://127.0.0.1:26667 balance "$recipient"
+sender=$(docker compose run --rm -T cli address --key /wallet/sender.key)
+recipient=$(docker compose run --rm -T cli keygen --out /wallet/recipient.key)
+docker compose run --rm cli transfer --key /wallet/sender.key --to "$recipient" --amount 10
+docker compose run --rm cli balance "$sender"
+docker compose run --rm cli --rpc http://node1:26657 balance "$recipient"
 ```
 
-Ожидаемые балансы — 90 у отправителя и 10 у получателя. `docker compose down` останавливает сеть и сохраняет тома. Для повторного запуска выполните `docker compose up -d`. Адрес начального счёта уже записан в genesis, поэтому `BC_GENESIS_ADDRESS` при повторном запуске можно не задавать.
-
-### Приёмка сети
-
-Сценарий использует Bash, Docker Compose, `curl`, `jq` и собранный `bcctl`. Он создаёт отдельный проект Compose с временными RPC-портами и удаляет его контейнеры, тома и образ после проверки.
+После первого перевода у отправителя 90 единиц и `nonce=1`, у получателя 10 единиц. Команда `transfer` выводит хеш. Подставьте его вместо `HASH` для просмотра результата и высоты блока.
 
 ```sh
+docker compose run --rm cli tx HASH
+```
+
+Если `transfer` вывел `status=unknown`, результат подтверждения ещё неизвестен. Проверьте хеш через `tx` перед повторной отправкой.
+
+## Остановка и сброс
+
+`docker compose down` останавливает сеть и сохраняет тома. `docker compose up --wait` продолжает работу с теми же данными. Для запуска с чистого состояния используйте `docker compose down --volumes`. Эта команда удаляет цепочку и ключи проекта Compose.
+
+## Проверки
+
+```sh
+docker compose run --build --rm -T test
 bash scripts/smoke-testnet.sh
 ```
 
-Сценарий сверяет хеш блока и `AppHash` на одной высоте, подтверждает переводы при четырёх и трёх узлах и проверяет остановку блоков при двух узлах. После возврата к кворуму ожидающий перевод подтверждается, отставшие валидаторы догоняют цепочку, а повторная отправка исходной подписанной транзакции отклоняется. После общего перезапуска ожидаются балансы 84 и 16, `nonce` 3 у отправителя и исходная история транзакций.
+Команда `test` запускает Go-тесты. Сетевой сценарий создаёт отдельный проект Compose с временными портами и томами. Он проверяет переводы, совпадение хешей, остановку блоков при потере кворума, синхронизацию, отклонение повторной транзакции и сохранение данных после перезапуска.
 
-## Запуск одного узла
-
-Соберите `bcnode` и `bcctl`, затем инициализируйте каталог узла. Для системного Go в Fedora 43 переменная `GOTOOLCHAIN=auto` разрешает загрузить версию компилятора из `go.mod`.
-
-```sh
-GOTOOLCHAIN=auto go build ./cmd/bcnode
-GOTOOLCHAIN=auto go build ./cmd/bcctl
-./bcnode init --home .bcnode
-```
-
-### Начальные балансы
-
-Перед первым запуском создайте два ключа и внесите адрес отправителя с балансом 100 в `app_state.accounts` файла `.bcnode/config/genesis.json`. Следующие команды используют `jq`. Для новой сети выберите свежий каталог узла, если `.bcnode` уже запускался.
-
-```sh
-mkdir -p .bcctl
-sender=$(./bcctl keygen --out .bcctl/sender.key)
-recipient=$(./bcctl keygen --out .bcctl/recipient.key)
-
-genesis=.bcnode/config/genesis.json
-jq --arg address "$sender" '.app_state = {accounts: [{address: $address, balance: 100}]}' \
-  "$genesis" > "$genesis.tmp" && mv "$genesis.tmp" "$genesis"
-```
-
-Запустите узел в другом терминале.
-
-```sh
-./bcnode start --home .bcnode --p2p.laddr tcp://127.0.0.1:26656
-```
-
-У каждого счёта в genesis 32-байтный адрес в hex, целый неотрицательный баланс и начальный `nonce` 0. Для новой сети с пустыми счетами задайте `"app_state": {"accounts": []}`. Прежний genesis без `app_state` сохраняет совместимость с цепочкой пустых блоков. `bcctl keygen` создаёт файл ключа с правами `0600` и печатает адрес.
-
-### Перевод и проверка
-
-Вернитесь в терминал, где задали `sender` и `recipient`.
-
-```sh
-./bcctl status
-./bcctl balance "$sender"
-./bcctl balance "$recipient"
-./bcctl transfer --key .bcctl/sender.key --to "$recipient" --amount 10
-./bcctl balance "$sender"
-./bcctl balance "$recipient"
-./bcctl tx HASH
-```
-
-Вместо `HASH` подставьте хеш из вывода `transfer`. После подтверждения отправитель увидит баланс 90 и `nonce=1`, а получатель — баланс 10 и `nonce=0`. При истечении времени ожидания `transfer` печатает хеш со статусом `unknown`. Позже результат можно получить через `bcctl tx`. Для другого RPC используйте `--rpc URL`.
-
-Остановите узел через `Ctrl+C` и снова выполните `start` с тем же `--home`. Снова запросите оба баланса и транзакцию по хешу. Счета, текущая высота и `AppHash` хранятся в `.bcnode/data/application.sqlite`, транзакции по хешу ищутся в индексе CometBFT `kv`, включённом по умолчанию.
+[Функции](FEATURES.md) · [Устройство сети и протокол](PLAN.md) · [Задачи](TASKS.md)

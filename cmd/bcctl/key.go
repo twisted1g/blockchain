@@ -25,12 +25,32 @@ func keygen() *cobra.Command {
 			if err := writeKey(filename, key); err != nil {
 				return fmt.Errorf("save key: %w", err)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&filename, "out", "", "new private key file")
 	cmd.MarkFlagRequired("out")
+	return cmd
+}
+
+func address() *cobra.Command {
+	var filename string
+	cmd := &cobra.Command{
+		Use:   "address --key FILE",
+		Short: "Print the public address of a saved key",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			key, err := readKey(filename)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&filename, "key", "", "private key file")
+	cmd.MarkFlagRequired("key")
 	return cmd
 }
 
@@ -61,5 +81,6 @@ func readKey(filename string) (ed25519.PrivateKey, error) {
 }
 
 func keyAddress(key ed25519.PrivateKey) ledger.Address {
-	return ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(key[ed25519.SeedSize:]))
+	publicKey := key.Public().(ed25519.PublicKey)
+	return ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(publicKey))
 }
