@@ -26,6 +26,7 @@ type Application struct {
 
 type chainState struct {
 	accounts ledger.State
+	rewards  rewardState
 	chainID  string
 	height   int64
 	appHash  []byte
@@ -35,6 +36,7 @@ type pendingBlock struct {
 	height  int64
 	appHash []byte
 	changes ledger.State
+	rewards rewardState
 }
 
 func Open(path string) (*Application, error) {
@@ -127,23 +129,25 @@ func (app *Application) FinalizeBlock(_ context.Context, req *abci.RequestFinali
 		return nil, fmt.Errorf("cannot finalize block at height %d (expected %d on an initialized chain)", req.Height, want)
 	}
 	result := ledger.ExecuteBlock(app.committed.chainID, app.committed.accounts, req.Txs)
+	txResults := make([]*abci.ExecTxResult, len(result.Codes))
+	for i, code := range result.Codes {
+		txResults[i] = &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
+	}
+	rewards := app.committed.rewards
 	changes := result.Changes
+	if slices.Contains(result.Codes, ledger.CodeOK) {
+		if err := rewards.pay(req.ProposerAddress, app.committed.accounts, changes); err != nil {
+			return nil, err
+		}
+	}
+	hash := rewards.hash(app.committed.accounts.HashWithChanges(changes))
 	if app.committed.height == 0 {
 		// The first commit also persists the accounts funded in genesis.
 		changes = maps.Clone(app.committed.accounts)
 		maps.Copy(changes, result.Changes)
 	}
-	var hash []byte
-	// Genesis without app_state uses an empty AppHash for legacy replay.
-	if len(app.committed.appHash) > 0 {
-		hash = result.AppHash[:]
-	}
-	txResults := make([]*abci.ExecTxResult, len(result.Codes))
-	for i, code := range result.Codes {
-		txResults[i] = &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
-	}
-	app.pending = &pendingBlock{height: req.Height, appHash: hash, changes: changes}
-	return &abci.ResponseFinalizeBlock{AppHash: slices.Clone(hash), TxResults: txResults}, nil
+	app.pending = &pendingBlock{height: req.Height, appHash: hash[:], changes: changes, rewards: rewards}
+	return &abci.ResponseFinalizeBlock{AppHash: slices.Clone(hash[:]), TxResults: txResults}, nil
 }
 
 func (app *Application) Commit(ctx context.Context, _ *abci.RequestCommit) (*abci.ResponseCommit, error) {
@@ -158,6 +162,7 @@ func (app *Application) Commit(ctx context.Context, _ *abci.RequestCommit) (*abc
 		return nil, fmt.Errorf("commit block at height %d: %w", block.height, err)
 	}
 	maps.Copy(app.committed.accounts, block.changes)
+	app.committed.rewards = block.rewards
 	app.committed.height = block.height
 	app.committed.appHash = block.appHash
 	app.pending = nil

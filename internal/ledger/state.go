@@ -58,7 +58,6 @@ func CheckTransfer(chainID string, snapshot State, data []byte) Code {
 type BlockResult struct {
 	Changes State
 	Codes   []Code // one code per transaction in block order
-	AppHash [sha256.Size]byte
 }
 
 // ExecuteBlock applies transactions in order without mutating the input snapshot.
@@ -73,7 +72,6 @@ func ExecuteBlock(chainID string, snapshot State, transactions [][]byte) BlockRe
 	return BlockResult{
 		Changes: changes,
 		Codes:   codes,
-		AppHash: snapshot.hashWithChanges(changes),
 	}
 }
 
@@ -129,10 +127,11 @@ func lookupAccount(snapshot, changes State, address Address) Account {
 
 // Hash computes SHA-256 over fixed-width account records sorted by address.
 func (state State) Hash() [sha256.Size]byte {
-	return state.hashWithChanges(nil)
+	return state.HashWithChanges(nil)
 }
 
-func (state State) hashWithChanges(changes State) [sha256.Size]byte {
+// HashWithChanges hashes the account state after overlaying changes.
+func (state State) HashWithChanges(changes State) [sha256.Size]byte {
 	addresses := make([]Address, 0, len(state))
 	for address := range state {
 		addresses = append(addresses, address)

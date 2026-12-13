@@ -30,14 +30,14 @@ func TestExecuteBlockTransferAndReplay(t *testing.T) {
 		t.Fatalf("input snapshot changed: %v", snapshot)
 	}
 	wantHash := [32]byte(decodeHex(t, "d02489be6334d5992de7d6de59a8d0eecc9dd64e875e266857f913acafbbfbe6"))
-	if result.AppHash != wantHash || confirmed.Hash() != wantHash {
-		t.Fatalf("block hash = %x, confirmed state hash = %x, want %x", result.AppHash, confirmed.Hash(), wantHash)
+	if hash := snapshot.HashWithChanges(result.Changes); hash != wantHash || confirmed.Hash() != wantHash {
+		t.Fatalf("block hash = %x, confirmed state hash = %x, want %x", hash, confirmed.Hash(), wantHash)
 	}
 	repeated := ExecuteBlock(testChain, snapshot, transactions)
-	if repeated.AppHash != result.AppHash || !slices.Equal(repeated.Codes, result.Codes) || !maps.Equal(repeated.Changes, result.Changes) {
+	if !slices.Equal(repeated.Codes, result.Codes) || !maps.Equal(repeated.Changes, result.Changes) {
 		t.Fatalf("repeated execution = %+v, want %+v", repeated, result)
 	}
-	if replay := ExecuteBlock(testChain, confirmed, [][]byte{transfer}); replay.Codes[0] != CodeInvalidNonce || len(replay.Changes) != 0 || replay.AppHash != wantHash {
+	if replay := ExecuteBlock(testChain, confirmed, [][]byte{transfer}); replay.Codes[0] != CodeInvalidNonce || len(replay.Changes) != 0 || confirmed.HashWithChanges(replay.Changes) != wantHash {
 		t.Fatalf("replay against confirmed state = %+v", replay)
 	}
 }
@@ -60,8 +60,8 @@ func TestExecuteBlockUsesPriorTransfers(t *testing.T) {
 		t.Fatalf("execution = %+v, want changes %v", result, want)
 	}
 	want[untouched] = initial[untouched]
-	if result.AppHash != want.Hash() {
-		t.Fatalf("app hash = %x, want %x", result.AppHash, want.Hash())
+	if hash := initial.HashWithChanges(result.Changes); hash != want.Hash() {
+		t.Fatalf("app hash = %x, want %x", hash, want.Hash())
 	}
 }
 
@@ -98,7 +98,7 @@ func TestExecuteBlockRejectedTransfers(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			before := maps.Clone(test.state)
 			result := ExecuteBlock(testChain, test.state, [][]byte{test.data})
-			if result.Codes[0] != test.code || len(result.Changes) != 0 || result.AppHash != before.Hash() || !maps.Equal(test.state, before) {
+			if result.Codes[0] != test.code || len(result.Changes) != 0 || test.state.HashWithChanges(result.Changes) != before.Hash() || !maps.Equal(test.state, before) {
 				t.Fatalf("execution = %+v, want code %d and unchanged state", result, test.code)
 			}
 		})
@@ -112,7 +112,7 @@ func TestExecuteBlockAllowsMaxInt64(t *testing.T) {
 	transfer := signedTransfer(t, key, testChain, recipient, 10, math.MaxInt64-1)
 	result := ExecuteBlock(testChain, snapshot, [][]byte{transfer})
 	want := State{sender: {Nonce: math.MaxInt64}, recipient: {Balance: math.MaxInt64, Nonce: 7}}
-	if result.Codes[0] != CodeOK || !maps.Equal(result.Changes, want) || result.AppHash != want.Hash() {
+	if result.Codes[0] != CodeOK || !maps.Equal(result.Changes, want) || snapshot.HashWithChanges(result.Changes) != want.Hash() {
 		t.Fatalf("execution = %+v, want changes %v", result, want)
 	}
 }
