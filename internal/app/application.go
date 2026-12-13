@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,10 @@ type chainState struct {
 	chainID  string
 	height   int64
 	appHash  []byte
+}
+
+func (state chainState) hash(changes ledger.State) [sha256.Size]byte {
+	return state.rewards.hash(state.accounts.HashWithChanges(changes))
 }
 
 type pendingBlock struct {
@@ -128,39 +133,43 @@ func (app *Application) FinalizeBlock(_ context.Context, req *abci.RequestFinali
 	if app.committed.chainID == "" || req.Height != want {
 		return nil, fmt.Errorf("cannot finalize block at height %d (expected %d on an initialized chain)", req.Height, want)
 	}
-	result := ledger.ExecuteBlock(app.committed.chainID, app.committed.accounts, req.Txs)
-	txResults := make([]*abci.ExecTxResult, len(result.Codes))
-	hasTransfers := false
-	for i, code := range result.Codes {
-		txResult := &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
-		if code == ledger.CodeOK {
-			hasTransfers = true
-			transfer := result.Transfers[i]
-			txResult.Events = []abci.Event{{
-				Type: api.TransferEvent,
-				Attributes: []abci.EventAttribute{
-					{Key: api.TransferSender, Value: transfer.Sender.String(), Index: true},
-					{Key: api.TransferRecipient, Value: transfer.Recipient.String(), Index: true},
-				},
-			}}
-		}
-		txResults[i] = txResult
-	}
-	rewards := app.committed.rewards
+	state := app.committed
+	result := ledger.ExecuteBlock(state.chainID, state.accounts, req.Txs)
 	changes := result.Changes
-	if hasTransfers {
-		if err := rewards.pay(req.ProposerAddress, app.committed.accounts, changes); err != nil {
+	// Only successful transfers write accounts.
+	if len(changes) != 0 {
+		if err := state.rewards.pay(req.ProposerAddress, state.accounts, changes); err != nil {
 			return nil, err
 		}
 	}
-	hash := rewards.hash(app.committed.accounts.HashWithChanges(changes))
-	if app.committed.height == 0 {
+	hash := state.hash(changes)
+	if state.height == 0 {
 		// The first commit also persists the accounts funded in genesis.
-		changes = maps.Clone(app.committed.accounts)
-		maps.Copy(changes, result.Changes)
+		accounts := maps.Clone(state.accounts)
+		maps.Copy(accounts, changes)
+		changes = accounts
 	}
-	app.pending = &pendingBlock{height: req.Height, appHash: hash[:], changes: changes, rewards: rewards}
+
+	txResults := make([]*abci.ExecTxResult, len(result.Transfers))
+	for i, transfer := range result.Transfers {
+		txResults[i] = transferResponse(transfer)
+	}
+	app.pending = &pendingBlock{height: req.Height, appHash: hash[:], changes: changes, rewards: state.rewards}
 	return &abci.ResponseFinalizeBlock{AppHash: slices.Clone(hash[:]), TxResults: txResults}, nil
+}
+
+func transferResponse(transfer ledger.TransferResult) *abci.ExecTxResult {
+	response := &abci.ExecTxResult{Code: uint32(transfer.Code), Log: transfer.Code.String()}
+	if transfer.Code == ledger.CodeOK {
+		response.Events = []abci.Event{{
+			Type: api.TransferEvent,
+			Attributes: []abci.EventAttribute{
+				{Key: api.TransferSender, Value: transfer.Sender.String(), Index: true},
+				{Key: api.TransferRecipient, Value: transfer.Recipient.String(), Index: true},
+			},
+		}}
+	}
+	return response
 }
 
 func (app *Application) Commit(ctx context.Context, _ *abci.RequestCommit) (*abci.ResponseCommit, error) {

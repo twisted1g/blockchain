@@ -103,7 +103,7 @@ func (store *store) load() (chainState, error) {
 	if err := rows.Err(); err != nil {
 		return chainState{}, err
 	}
-	hash := state.rewards.hash(state.accounts.Hash())
+	hash := state.hash(nil)
 	if !bytes.Equal(hash[:], state.appHash) {
 		return chainState{}, errors.New("stored state does not match the committed AppHash")
 	}

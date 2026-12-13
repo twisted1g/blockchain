@@ -80,6 +80,10 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	if len(success) != 1 || success[0].Type != "transfer" || !slices.Equal(success[0].Attributes, attributes) || len(rejected) != 0 {
 		t.Fatalf("unexpected execution events: success %v, rejected %v", success, rejected)
 	}
+	const expectedHash = "b277ec745397fdcbf121fe4b0f279f611a9086bcbf0d84964dbf87e47312802d"
+	if got := fmt.Sprintf("%x", finalized.AppHash); got != expectedHash {
+		t.Fatalf("AppHash after reward = %s, want %s", got, expectedHash)
+	}
 	// A local ABCI caller can modify its response before the block is committed.
 	wantHash := bytes.Clone(finalized.AppHash)
 	clear(finalized.AppHash)

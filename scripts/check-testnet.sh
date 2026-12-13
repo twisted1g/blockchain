@@ -33,16 +33,21 @@ rpc() (
     printf '%s\n' "$response" | jq -ce '.result'
 )
 
+rpc_post() {
+    wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
+        --post-data "$2" "http://$1:26657"
+}
+
 check_history() (
     node=$1
     count=$2
     for filter in "transfer.sender = '$sender'" "transfer.recipient = '$recipient'"; do
         payload=$(jq -cn --arg query "$filter" \
             '{jsonrpc:"2.0", id:1, method:"tx_search", params:{$query}}')
-        response=$(wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
-            --post-data "$payload" "http://$node:26657") || exit 1
+        response=$(rpc_post "$node" "$payload") || exit 1
         printf '%s\n' "$response" | jq -e --argjson count "$count" \
-            '.result | (.total_count | tonumber) == $count and all(.txs[]; (.tx_result.code // 0) == 0)' \
+            '.result | (.total_count | tonumber) == $count and (.txs | length) == $count
+                and all(.txs[]; (.tx_result.code // 0) == 0)' \
             >/dev/null || exit 1
     done
 )
@@ -54,16 +59,19 @@ record_reward() (
 
 check_rewards() (
     genesis=$(rpc node0 genesis)
-    payouts=$(printf '%s\n' "$genesis" | jq -cer '.genesis.app_state.rewards.payouts[]')
+    payouts=$(printf '%s\n' "$genesis" | jq -er --rawfile rewarded "$work/rewarded-proposers" '
+        ($rewarded | split("\n")) as $proposers
+        | .genesis.app_state.rewards.payouts[]
+        | .validator as $validator
+        | [$validator, .address, ([$proposers[] | select(. == $validator)] | length)]
+        | @tsv')
+    tab=$(printf '\t')
     for node do
-        printf '%s\n' "$payouts" | while IFS= read -r payout; do
-            validator=$(printf '%s\n' "$payout" | jq -er '.validator')
-            address=$(printf '%s\n' "$payout" | jq -er '.address')
-            expected=$(jq -Rn --arg validator "$validator" --rawfile rewarded "$work/rewarded-proposers" \
-                '[($rewarded | split("\n")[]) | select(. == $validator)] | length')
-            balance=$(ctl "$node" balance "$address")
-            expect "$expected/0" "$(field balance "$balance")/$(field nonce "$balance")" "$node reward balance/nonce for $validator"
-        done
+        while IFS="$tab" read -r validator address expected; do
+            expect "$expected/0" "$(balance_nonce "$node" "$address")" "$node reward balance/nonce for $validator"
+        done <<EOF
+$payouts
+EOF
     done
 )
 
@@ -76,6 +84,13 @@ field() (
             ;;
         *) die "Missing $1 in: $2" ;;
     esac
+)
+
+balance_nonce() (
+    result=$(ctl "$1" balance "$2")
+    balance=$(field balance "$result")
+    nonce=$(field nonce "$result")
+    printf '%s/%s\n' "$balance" "$nonce"
 )
 
 wait_for() {
@@ -124,10 +139,8 @@ check_balances() (
     expected_nonce=$3
     shift 3
     for node do
-        from=$(ctl "$node" balance "$sender")
-        to=$(ctl "$node" balance "$recipient")
-        expect "$expected_sender/$expected_nonce" "$(field balance "$from")/$(field nonce "$from")" "$node sender balance/nonce"
-        expect "$expected_recipient/0" "$(field balance "$to")/$(field nonce "$to")" "$node recipient balance/nonce"
+        expect "$expected_sender/$expected_nonce" "$(balance_nonce "$node" "$sender")" "$node sender balance/nonce"
+        expect "$expected_recipient/0" "$(balance_nonce "$node" "$recipient")" "$node recipient balance/nonce"
     done
 )
 
@@ -144,8 +157,7 @@ heights() (
 check_replay() (
     first=$(rpc node0 "tx?hash=0x$(cat "$work/first-hash")")
     payload=$(printf '%s\n' "$first" | jq -c '{jsonrpc:"2.0", id:1, method:"broadcast_tx_sync", params:{tx:.tx}}')
-    response=$(wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
-        --post-data "$payload" "http://node3:26657")
+    response=$(rpc_post node3 "$payload")
     printf '%s\n' "$response" | jq -e \
         '.result.code == 6 or ((.error.data // "") | contains("tx already exists in cache"))' >/dev/null ||
         die "Expected the signed transaction to be rejected on replay: $response"

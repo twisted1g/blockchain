@@ -24,10 +24,7 @@ func (rewards *rewardState) pay(proposer []byte, accounts, changes ledger.State)
 	if !ok {
 		return fmt.Errorf("no payout address for proposer %X", proposer)
 	}
-	account, changed := changes[address]
-	if !changed {
-		account = accounts[address]
-	}
+	account := accounts.AccountWithChanges(address, changes)
 	// Genesis caps total supply, so a positive reserve leaves room for this credit.
 	account.Balance++
 	changes[address] = account

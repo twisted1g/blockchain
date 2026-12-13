@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 
@@ -31,7 +32,7 @@ func ValidateGenesis(data []byte, validators []types.GenesisValidator) error {
 		return fmt.Errorf("invalid genesis app_state: %w", err)
 	}
 	if len(state.rewards.payouts) != len(validators) {
-		return fmt.Errorf("genesis needs one payout address for each validator")
+		return errors.New("genesis needs one payout address for each validator")
 	}
 	for _, validator := range validators {
 		if _, ok := state.rewards.payouts[hex.EncodeToString(validator.Address)]; !ok {
@@ -49,51 +50,65 @@ func decodeGenesis(data []byte) (chainState, error) {
 	if err := json.Unmarshal(data, &genesis); err != nil {
 		return chainState{}, err
 	}
-	if genesis.Rewards.Reserve == nil || *genesis.Rewards.Reserve < 0 {
-		return chainState{}, fmt.Errorf("rewards must have a nonnegative reserve")
+	rewards, err := genesis.Rewards.state()
+	if err != nil {
+		return chainState{}, err
 	}
-	payouts := make(map[string]ledger.Address, len(genesis.Rewards.Payouts))
-	for _, payout := range genesis.Rewards.Payouts {
+	accounts, err := genesisAccounts(genesis.Accounts, rewards.reserve)
+	if err != nil {
+		return chainState{}, err
+	}
+	state := chainState{accounts: accounts, rewards: rewards}
+	hash := state.hash(nil)
+	state.appHash = hash[:]
+	return state, nil
+}
+
+func genesisAccounts(entries []genesisAccount, reserve int64) (ledger.State, error) {
+	accounts := make(ledger.State, len(entries))
+	total := reserve
+	for _, account := range entries {
+		address, err := ledger.ParseAddress(account.Address)
+		if err != nil {
+			return nil, fmt.Errorf("account %q: %w", account.Address, err)
+		}
+		if account.Balance == nil || *account.Balance < 0 {
+			return nil, fmt.Errorf("account %s must have a nonnegative balance", address)
+		}
+		if _, exists := accounts[address]; exists {
+			return nil, fmt.Errorf("duplicate account %s", address)
+		}
+		if *account.Balance > math.MaxInt64-total {
+			return nil, errors.New("initial balances and reward reserve exceed int64")
+		}
+		total += *account.Balance
+		accounts[address] = ledger.Account{Balance: *account.Balance}
+	}
+	return accounts, nil
+}
+
+func (genesis genesisRewards) state() (rewardState, error) {
+	if genesis.Reserve == nil || *genesis.Reserve < 0 {
+		return rewardState{}, errors.New("rewards must have a nonnegative reserve")
+	}
+	if len(genesis.Payouts) == 0 {
+		return rewardState{}, errors.New("rewards must have validator payouts")
+	}
+	payouts := make(map[string]ledger.Address, len(genesis.Payouts))
+	for _, payout := range genesis.Payouts {
 		validator, err := hex.DecodeString(payout.Validator)
 		if err != nil || len(validator) != crypto.AddressSize {
-			return chainState{}, fmt.Errorf("invalid validator address %q", payout.Validator)
+			return rewardState{}, fmt.Errorf("invalid validator address %q", payout.Validator)
 		}
 		key := hex.EncodeToString(validator)
 		if _, exists := payouts[key]; exists {
-			return chainState{}, fmt.Errorf("duplicate validator payout %s", key)
+			return rewardState{}, fmt.Errorf("duplicate validator payout %s", key)
 		}
 		address, err := ledger.ParseAddress(payout.Address)
 		if err != nil {
-			return chainState{}, fmt.Errorf("payout for validator %s: %w", key, err)
+			return rewardState{}, fmt.Errorf("payout for validator %s: %w", key, err)
 		}
 		payouts[key] = address
 	}
-	if len(payouts) == 0 {
-		return chainState{}, fmt.Errorf("rewards must have validator payouts")
-	}
-	state := chainState{
-		accounts: make(ledger.State),
-		rewards:  rewardState{reserve: *genesis.Rewards.Reserve, payouts: payouts},
-	}
-	total := state.rewards.reserve
-	for _, account := range genesis.Accounts {
-		address, err := ledger.ParseAddress(account.Address)
-		if err != nil {
-			return chainState{}, fmt.Errorf("account %q: %w", account.Address, err)
-		}
-		if account.Balance == nil || *account.Balance < 0 {
-			return chainState{}, fmt.Errorf("account %s must have a nonnegative balance", address)
-		}
-		if _, exists := state.accounts[address]; exists {
-			return chainState{}, fmt.Errorf("duplicate account %s", address)
-		}
-		if *account.Balance > math.MaxInt64-total {
-			return chainState{}, fmt.Errorf("initial balances and reward reserve exceed int64")
-		}
-		total += *account.Balance
-		state.accounts[address] = ledger.Account{Balance: *account.Balance}
-	}
-	hash := state.rewards.hash(state.accounts.Hash())
-	state.appHash = hash[:]
-	return state, nil
+	return rewardState{reserve: *genesis.Reserve, payouts: payouts}, nil
 }
