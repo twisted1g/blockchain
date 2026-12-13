@@ -52,62 +52,68 @@ func (code Code) String() string {
 
 // CheckTransfer runs the same validation as block execution against a snapshot.
 func CheckTransfer(chainID string, snapshot State, data []byte) Code {
-	return executeTransfer(chainID, snapshot, nil, data)
+	_, code := executeTransfer(chainID, snapshot, nil, data)
+	return code
+}
+
+type Transfer struct {
+	Sender    Address
+	Recipient Address
 }
 
 type BlockResult struct {
-	Changes State
-	Codes   []Code // one code per transaction in block order
+	Changes   State
+	Codes     []Code     // one code per transaction in block order
+	Transfers []Transfer // same order, populated only for successful transactions
 }
 
 // ExecuteBlock applies transactions in order without mutating the input snapshot.
 // Changes contains the final values of accounts touched by successful transfers.
 func ExecuteBlock(chainID string, snapshot State, transactions [][]byte) BlockResult {
-	changes := make(State)
-	codes := make([]Code, len(transactions))
+	result := BlockResult{
+		Changes:   make(State),
+		Codes:     make([]Code, len(transactions)),
+		Transfers: make([]Transfer, len(transactions)),
+	}
 	for i, data := range transactions {
-		codes[i] = executeTransfer(chainID, snapshot, changes, data)
+		result.Transfers[i], result.Codes[i] = executeTransfer(chainID, snapshot, result.Changes, data)
 	}
-
-	return BlockResult{
-		Changes: changes,
-		Codes:   codes,
-	}
+	return result
 }
 
 // A nil changes map makes this a read-only check.
-func executeTransfer(chainID string, snapshot, changes State, data []byte) Code {
+func executeTransfer(chainID string, snapshot, changes State, data []byte) (Transfer, Code) {
 	tx, err := DecodeTransaction(data)
 	if err != nil {
-		return CodeInvalidFormat
+		return Transfer{}, CodeInvalidFormat
 	}
 	if tx.ChainID != chainID {
-		return CodeWrongChain
+		return Transfer{}, CodeWrongChain
 	}
 	signed := data[:len(data)-ed25519.SignatureSize]
 	if !ed25519.Verify(tx.SenderKey[:], signed, tx.Signature[:]) {
-		return CodeInvalidSignature
+		return Transfer{}, CodeInvalidSignature
 	}
 	if tx.Amount <= 0 {
-		return CodeInvalidAmount
+		return Transfer{}, CodeInvalidAmount
 	}
 	senderAddress := AddressFromPublicKey(tx.SenderKey)
 	if tx.Recipient == senderAddress {
-		return CodeSelfTransfer
+		return Transfer{}, CodeSelfTransfer
 	}
 	sender := lookupAccount(snapshot, changes, senderAddress)
 	if tx.Nonce < 0 || tx.Nonce != sender.Nonce {
-		return CodeInvalidNonce
+		return Transfer{}, CodeInvalidNonce
 	}
 	if sender.Balance < tx.Amount {
-		return CodeInsufficientFunds
+		return Transfer{}, CodeInsufficientFunds
 	}
 	recipient := lookupAccount(snapshot, changes, tx.Recipient)
 	if sender.Nonce == math.MaxInt64 || recipient.Balance > math.MaxInt64-tx.Amount {
-		return CodeOverflow
+		return Transfer{}, CodeOverflow
 	}
 	if changes == nil {
-		return CodeOK
+		return Transfer{}, CodeOK
 	}
 
 	sender.Balance -= tx.Amount
@@ -115,7 +121,7 @@ func executeTransfer(chainID string, snapshot, changes State, data []byte) Code 
 	recipient.Balance += tx.Amount
 	changes[senderAddress] = sender
 	changes[tx.Recipient] = recipient
-	return CodeOK
+	return Transfer{Sender: senderAddress, Recipient: tx.Recipient}, CodeOK
 }
 
 func lookupAccount(snapshot, changes State, address Address) Account {

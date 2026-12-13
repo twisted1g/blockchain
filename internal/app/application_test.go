@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -70,6 +71,14 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	}
 	if finalized.TxResults[0].Code != uint32(ledger.CodeOK) || finalized.TxResults[1].Code != uint32(ledger.CodeInvalidNonce) {
 		t.Fatalf("unexpected execution results: %v", finalized.TxResults)
+	}
+	success, rejected := finalized.TxResults[0].Events, finalized.TxResults[1].Events
+	attributes := []abci.EventAttribute{
+		{Key: "sender", Value: sender.String(), Index: true},
+		{Key: "recipient", Value: recipient.String(), Index: true},
+	}
+	if len(success) != 1 || success[0].Type != "transfer" || !slices.Equal(success[0].Attributes, attributes) || len(rejected) != 0 {
+		t.Fatalf("unexpected execution events: success %v, rejected %v", success, rejected)
 	}
 	// A local ABCI caller can modify its response before the block is committed.
 	wantHash := bytes.Clone(finalized.AppHash)

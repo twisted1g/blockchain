@@ -130,12 +130,25 @@ func (app *Application) FinalizeBlock(_ context.Context, req *abci.RequestFinali
 	}
 	result := ledger.ExecuteBlock(app.committed.chainID, app.committed.accounts, req.Txs)
 	txResults := make([]*abci.ExecTxResult, len(result.Codes))
+	hasTransfers := false
 	for i, code := range result.Codes {
-		txResults[i] = &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
+		txResult := &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
+		if code == ledger.CodeOK {
+			hasTransfers = true
+			transfer := result.Transfers[i]
+			txResult.Events = []abci.Event{{
+				Type: api.TransferEvent,
+				Attributes: []abci.EventAttribute{
+					{Key: api.TransferSender, Value: transfer.Sender.String(), Index: true},
+					{Key: api.TransferRecipient, Value: transfer.Recipient.String(), Index: true},
+				},
+			}}
+		}
+		txResults[i] = txResult
 	}
 	rewards := app.committed.rewards
 	changes := result.Changes
-	if slices.Contains(result.Codes, ledger.CodeOK) {
+	if hasTransfers {
 		if err := rewards.pay(req.ProposerAddress, app.committed.accounts, changes); err != nil {
 			return nil, err
 		}
