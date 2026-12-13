@@ -33,6 +33,40 @@ rpc() (
     printf '%s\n' "$response" | jq -ce '.result'
 )
 
+check_history() (
+    node=$1
+    count=$2
+    for filter in "transfer.sender = '$sender'" "transfer.recipient = '$recipient'"; do
+        payload=$(jq -cn --arg query "$filter" \
+            '{jsonrpc:"2.0", id:1, method:"tx_search", params:{$query}}')
+        response=$(wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
+            --post-data "$payload" "http://$node:26657") || exit 1
+        printf '%s\n' "$response" | jq -e --argjson count "$count" \
+            '.result | (.total_count | tonumber) == $count and all(.txs[]; (.tx_result.code // 0) == 0)' \
+            >/dev/null || exit 1
+    done
+)
+
+record_reward() (
+    block=$(rpc node0 "block?height=$1")
+    printf '%s\n' "$block" | jq -er '.block.header.proposer_address' >> "$work/rewarded-proposers"
+)
+
+check_rewards() (
+    genesis=$(rpc node0 genesis)
+    payouts=$(printf '%s\n' "$genesis" | jq -cer '.genesis.app_state.rewards.payouts[]')
+    for node do
+        printf '%s\n' "$payouts" | while IFS= read -r payout; do
+            validator=$(printf '%s\n' "$payout" | jq -er '.validator')
+            address=$(printf '%s\n' "$payout" | jq -er '.address')
+            expected=$(jq -Rn --arg validator "$validator" --rawfile rewarded "$work/rewarded-proposers" \
+                '[($rewarded | split("\n")[]) | select(. == $validator)] | length')
+            balance=$(ctl "$node" balance "$address")
+            expect "$expected/0" "$(field balance "$balance")/$(field nonce "$balance")" "$node reward balance/nonce for $validator"
+        done
+    done
+)
+
 field() (
     line=" $2"
     case "$line" in
@@ -123,20 +157,27 @@ case "$step" in
         validators=$(rpc node0 validators)
         printf '%s\n' "$validators" | jq -e '.validators | length == 4 and all(.[]; .voting_power == "1")' >/dev/null
         check_balances 100 0 0 node0 node1 node2 node3
+        touch "$work/rewarded-proposers"
+        check_rewards node0 node1 node2 node3
 
         result=$(transfer 10s 10)
         expect confirmed "$(field status "$result")" "transfer with four validators"
         hash=$(field hash "$result")
         printf '%s\n' "$hash" > "$work/first-hash"
         check_chain "$(field height "$result")" node0 node1 node2 node3
+        record_reward "$(field height "$result")"
+        check_rewards node0 node1 node2 node3
         check_balances 90 10 1 node0 node1 node2 node3
         expect "$result" "$(ctl node0 tx "$hash")" "transaction lookup"
+        wait_for check_history node0 1
         echo "Four validators agree on the block and AppHash. Balances are 90/10."
         ;;
     three)
         result=$(transfer 10s 5)
         expect confirmed "$(field status "$result")" "transfer with three validators"
         check_chain "$(field height "$result")" node0 node1 node2
+        record_reward "$(field height "$result")"
+        check_rewards node0 node1 node2
         check_balances 85 15 2 node0 node1 node2
         echo "Three validators confirmed a transfer. Balances are 85/15."
         ;;
@@ -169,14 +210,18 @@ case "$step" in
         expect confirmed "$(field status "$result")" "transaction on the recovered validator"
         check_replay
         check_balances 84 16 3 node0 node1 node2 node3
+        check_rewards node0 node1 node2 node3
+        wait_for check_history node3 3
         echo "The fourth validator caught up and rejected the replayed transfer."
         ;;
     restarted)
         check_chain "$(cat "$work/resumed-height")" node0 node1 node2 node3
         check_balances 84 16 3 node0 node1 node2 node3
+        check_rewards node0 node1 node2 node3
         for node in node0 node1 node2 node3; do
             result=$(ctl "$node" tx "$(cat "$work/first-hash")")
             expect confirmed "$(field status "$result")" "transaction on $node after restart"
+            wait_for check_history "$node" 3
         done
         echo "All four validators preserved balances, nonces and the indexed transaction."
         ;;
