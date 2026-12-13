@@ -65,7 +65,7 @@ func validatedGenesis(cfg *config.Config) node.GenesisDocProvider {
 		if err != nil {
 			return nil, err
 		}
-		if err := app.ValidateGenesis(genesis.AppState); err != nil {
+		if err := app.ValidateGenesis(genesis.AppState, genesis.Validators); err != nil {
 			return nil, err
 		}
 		return genesis, nil

@@ -39,7 +39,16 @@ create_testnet() (
 
     bcnode testnet --home "$staging/comet" --o "$staging/testnet" --v "$#"
     genesis="$staging/testnet/node0/config/genesis.json"
-    jq --arg address "$address" '.app_state = {accounts: [{address: $address, balance: 100}]}' \
+    payouts="$staging/payouts.jsonl"
+    for node do
+        config="$staging/testnet/$node/config"
+        validator=$(jq -er '.address' "$config/priv_validator_key.json")
+        payout=$(bcctl keygen --out "$config/reward.key")
+        jq -cn --arg validator "$validator" --arg address "$payout" \
+            '{$validator, $address}' >> "$payouts"
+    done
+    jq --arg address "$address" --slurpfile payouts "$payouts" \
+        '.app_state = {accounts: [{address: $address, balance: 100}], rewards: {reserve: 2, $payouts}}' \
         "$genesis" > "$staging/genesis.json"
     for node do
         cp "$staging/genesis.json" "$staging/testnet/$node/config/genesis.json"

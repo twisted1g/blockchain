@@ -52,87 +52,90 @@ func (code Code) String() string {
 
 // CheckTransfer runs the same validation as block execution against a snapshot.
 func CheckTransfer(chainID string, snapshot State, data []byte) Code {
-	return executeTransfer(chainID, snapshot, nil, data)
+	return executeTransfer(chainID, snapshot, nil, data).Code
+}
+
+// TransferResult includes the participants only when the transfer succeeds.
+type TransferResult struct {
+	Code      Code
+	Sender    Address
+	Recipient Address
 }
 
 type BlockResult struct {
-	Changes State
-	Codes   []Code // one code per transaction in block order
-	AppHash [sha256.Size]byte
+	Changes   State
+	Transfers []TransferResult // one result per transaction in block order
 }
 
 // ExecuteBlock applies transactions in order without mutating the input snapshot.
 // Changes contains the final values of accounts touched by successful transfers.
 func ExecuteBlock(chainID string, snapshot State, transactions [][]byte) BlockResult {
-	changes := make(State)
-	codes := make([]Code, len(transactions))
+	result := BlockResult{
+		Changes:   make(State),
+		Transfers: make([]TransferResult, len(transactions)),
+	}
 	for i, data := range transactions {
-		codes[i] = executeTransfer(chainID, snapshot, changes, data)
+		result.Transfers[i] = executeTransfer(chainID, snapshot, result.Changes, data)
 	}
-
-	return BlockResult{
-		Changes: changes,
-		Codes:   codes,
-		AppHash: snapshot.hashWithChanges(changes),
-	}
+	return result
 }
 
 // A nil changes map makes this a read-only check.
-func executeTransfer(chainID string, snapshot, changes State, data []byte) Code {
+func executeTransfer(chainID string, snapshot, changes State, data []byte) TransferResult {
 	tx, err := DecodeTransaction(data)
 	if err != nil {
-		return CodeInvalidFormat
+		return TransferResult{Code: CodeInvalidFormat}
 	}
 	if tx.ChainID != chainID {
-		return CodeWrongChain
+		return TransferResult{Code: CodeWrongChain}
 	}
 	signed := data[:len(data)-ed25519.SignatureSize]
 	if !ed25519.Verify(tx.SenderKey[:], signed, tx.Signature[:]) {
-		return CodeInvalidSignature
+		return TransferResult{Code: CodeInvalidSignature}
 	}
 	if tx.Amount <= 0 {
-		return CodeInvalidAmount
+		return TransferResult{Code: CodeInvalidAmount}
 	}
 	senderAddress := AddressFromPublicKey(tx.SenderKey)
 	if tx.Recipient == senderAddress {
-		return CodeSelfTransfer
+		return TransferResult{Code: CodeSelfTransfer}
 	}
-	sender := lookupAccount(snapshot, changes, senderAddress)
+	sender := snapshot.AccountWithChanges(senderAddress, changes)
 	if tx.Nonce < 0 || tx.Nonce != sender.Nonce {
-		return CodeInvalidNonce
+		return TransferResult{Code: CodeInvalidNonce}
 	}
 	if sender.Balance < tx.Amount {
-		return CodeInsufficientFunds
+		return TransferResult{Code: CodeInsufficientFunds}
 	}
-	recipient := lookupAccount(snapshot, changes, tx.Recipient)
+	recipient := snapshot.AccountWithChanges(tx.Recipient, changes)
 	if sender.Nonce == math.MaxInt64 || recipient.Balance > math.MaxInt64-tx.Amount {
-		return CodeOverflow
+		return TransferResult{Code: CodeOverflow}
 	}
-	if changes == nil {
-		return CodeOK
+	if changes != nil {
+		sender.Balance -= tx.Amount
+		sender.Nonce++
+		recipient.Balance += tx.Amount
+		changes[senderAddress] = sender
+		changes[tx.Recipient] = recipient
 	}
-
-	sender.Balance -= tx.Amount
-	sender.Nonce++
-	recipient.Balance += tx.Amount
-	changes[senderAddress] = sender
-	changes[tx.Recipient] = recipient
-	return CodeOK
+	return TransferResult{Code: CodeOK, Sender: senderAddress, Recipient: tx.Recipient}
 }
 
-func lookupAccount(snapshot, changes State, address Address) Account {
+// AccountWithChanges reads an account from the overlay before consulting the snapshot.
+func (state State) AccountWithChanges(address Address, changes State) Account {
 	if account, ok := changes[address]; ok {
 		return account
 	}
-	return snapshot[address]
+	return state[address]
 }
 
 // Hash computes SHA-256 over fixed-width account records sorted by address.
 func (state State) Hash() [sha256.Size]byte {
-	return state.hashWithChanges(nil)
+	return state.HashWithChanges(nil)
 }
 
-func (state State) hashWithChanges(changes State) [sha256.Size]byte {
+// HashWithChanges hashes the account state after overlaying changes.
+func (state State) HashWithChanges(changes State) [sha256.Size]byte {
 	addresses := make([]Address, 0, len(state))
 	for address := range state {
 		addresses = append(addresses, address)
@@ -149,7 +152,7 @@ func (state State) hashWithChanges(changes State) [sha256.Size]byte {
 	digest := sha256.New()
 	var values [16]byte
 	for _, address := range addresses {
-		account := lookupAccount(state, changes, address)
+		account := state.AccountWithChanges(address, changes)
 		binary.BigEndian.PutUint64(values[:8], uint64(account.Balance))
 		binary.BigEndian.PutUint64(values[8:], uint64(account.Nonce))
 		digest.Write(address[:])

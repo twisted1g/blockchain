@@ -33,6 +33,48 @@ rpc() (
     printf '%s\n' "$response" | jq -ce '.result'
 )
 
+rpc_post() {
+    wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
+        --post-data "$2" "http://$1:26657"
+}
+
+check_history() (
+    node=$1
+    count=$2
+    for filter in "transfer.sender = '$sender'" "transfer.recipient = '$recipient'"; do
+        payload=$(jq -cn --arg query "$filter" \
+            '{jsonrpc:"2.0", id:1, method:"tx_search", params:{$query}}')
+        response=$(rpc_post "$node" "$payload") || exit 1
+        printf '%s\n' "$response" | jq -e --argjson count "$count" \
+            '.result | (.total_count | tonumber) == $count and (.txs | length) == $count
+                and all(.txs[]; (.tx_result.code // 0) == 0)' \
+            >/dev/null || exit 1
+    done
+)
+
+record_reward() (
+    block=$(rpc node0 "block?height=$1")
+    printf '%s\n' "$block" | jq -er '.block.header.proposer_address' >> "$work/rewarded-proposers"
+)
+
+check_rewards() (
+    genesis=$(rpc node0 genesis)
+    payouts=$(printf '%s\n' "$genesis" | jq -er --rawfile rewarded "$work/rewarded-proposers" '
+        ($rewarded | split("\n")) as $proposers
+        | .genesis.app_state.rewards.payouts[]
+        | .validator as $validator
+        | [$validator, .address, ([$proposers[] | select(. == $validator)] | length)]
+        | @tsv')
+    tab=$(printf '\t')
+    for node do
+        while IFS="$tab" read -r validator address expected; do
+            expect "$expected/0" "$(balance_nonce "$node" "$address")" "$node reward balance/nonce for $validator"
+        done <<EOF
+$payouts
+EOF
+    done
+)
+
 field() (
     line=" $2"
     case "$line" in
@@ -42,6 +84,13 @@ field() (
             ;;
         *) die "Missing $1 in: $2" ;;
     esac
+)
+
+balance_nonce() (
+    result=$(ctl "$1" balance "$2")
+    balance=$(field balance "$result")
+    nonce=$(field nonce "$result")
+    printf '%s/%s\n' "$balance" "$nonce"
 )
 
 wait_for() {
@@ -90,10 +139,8 @@ check_balances() (
     expected_nonce=$3
     shift 3
     for node do
-        from=$(ctl "$node" balance "$sender")
-        to=$(ctl "$node" balance "$recipient")
-        expect "$expected_sender/$expected_nonce" "$(field balance "$from")/$(field nonce "$from")" "$node sender balance/nonce"
-        expect "$expected_recipient/0" "$(field balance "$to")/$(field nonce "$to")" "$node recipient balance/nonce"
+        expect "$expected_sender/$expected_nonce" "$(balance_nonce "$node" "$sender")" "$node sender balance/nonce"
+        expect "$expected_recipient/0" "$(balance_nonce "$node" "$recipient")" "$node recipient balance/nonce"
     done
 )
 
@@ -110,8 +157,7 @@ heights() (
 check_replay() (
     first=$(rpc node0 "tx?hash=0x$(cat "$work/first-hash")")
     payload=$(printf '%s\n' "$first" | jq -c '{jsonrpc:"2.0", id:1, method:"broadcast_tx_sync", params:{tx:.tx}}')
-    response=$(wget -q -Y off -T 3 -O - --header 'Content-Type: application/json' \
-        --post-data "$payload" "http://node3:26657")
+    response=$(rpc_post node3 "$payload")
     printf '%s\n' "$response" | jq -e \
         '.result.code == 6 or ((.error.data // "") | contains("tx already exists in cache"))' >/dev/null ||
         die "Expected the signed transaction to be rejected on replay: $response"
@@ -123,20 +169,27 @@ case "$step" in
         validators=$(rpc node0 validators)
         printf '%s\n' "$validators" | jq -e '.validators | length == 4 and all(.[]; .voting_power == "1")' >/dev/null
         check_balances 100 0 0 node0 node1 node2 node3
+        touch "$work/rewarded-proposers"
+        check_rewards node0 node1 node2 node3
 
         result=$(transfer 10s 10)
         expect confirmed "$(field status "$result")" "transfer with four validators"
         hash=$(field hash "$result")
         printf '%s\n' "$hash" > "$work/first-hash"
         check_chain "$(field height "$result")" node0 node1 node2 node3
+        record_reward "$(field height "$result")"
+        check_rewards node0 node1 node2 node3
         check_balances 90 10 1 node0 node1 node2 node3
         expect "$result" "$(ctl node0 tx "$hash")" "transaction lookup"
+        wait_for check_history node0 1
         echo "Four validators agree on the block and AppHash. Balances are 90/10."
         ;;
     three)
         result=$(transfer 10s 5)
         expect confirmed "$(field status "$result")" "transfer with three validators"
         check_chain "$(field height "$result")" node0 node1 node2
+        record_reward "$(field height "$result")"
+        check_rewards node0 node1 node2
         check_balances 85 15 2 node0 node1 node2
         echo "Three validators confirmed a transfer. Balances are 85/15."
         ;;
@@ -169,14 +222,18 @@ case "$step" in
         expect confirmed "$(field status "$result")" "transaction on the recovered validator"
         check_replay
         check_balances 84 16 3 node0 node1 node2 node3
+        check_rewards node0 node1 node2 node3
+        wait_for check_history node3 3
         echo "The fourth validator caught up and rejected the replayed transfer."
         ;;
     restarted)
         check_chain "$(cat "$work/resumed-height")" node0 node1 node2 node3
         check_balances 84 16 3 node0 node1 node2 node3
+        check_rewards node0 node1 node2 node3
         for node in node0 node1 node2 node3; do
             result=$(ctl "$node" tx "$(cat "$work/first-hash")")
             expect confirmed "$(field status "$result")" "transaction on $node after restart"
+            wait_for check_history "$node" 3
         done
         echo "All four validators preserved balances, nonces and the indexed transaction."
         ;;

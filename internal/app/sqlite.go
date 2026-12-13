@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -43,7 +44,12 @@ func openStore(path string) (*store, error) {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			chain_id TEXT NOT NULL CHECK (length(chain_id) > 0),
 			height INTEGER NOT NULL CHECK (height > 0),
-			app_hash BLOB CHECK (length(app_hash) = 32)
+			app_hash BLOB NOT NULL CHECK (length(app_hash) = 32)
+		);
+		CREATE TABLE IF NOT EXISTS rewards (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			reserve INTEGER NOT NULL CHECK (reserve >= 0),
+			payouts BLOB NOT NULL
 		);
 	`)
 	if err != nil {
@@ -63,8 +69,19 @@ func (store *store) load() (chainState, error) {
 	state := chainState{accounts: make(ledger.State)}
 	err = tx.QueryRow("SELECT chain_id, height, app_hash FROM committed_block WHERE id = 1").
 		Scan(&state.chainID, &state.height, &state.appHash)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, nil
+	}
+	if err != nil {
 		return chainState{}, err
+	}
+	var payouts []byte
+	if err := tx.QueryRow("SELECT reserve, payouts FROM rewards WHERE id = 1").
+		Scan(&state.rewards.reserve, &payouts); err != nil {
+		return chainState{}, fmt.Errorf("load rewards: %w", err)
+	}
+	if err := json.Unmarshal(payouts, &state.rewards.payouts); err != nil {
+		return chainState{}, fmt.Errorf("load validator payouts: %w", err)
 	}
 	rows, err := tx.Query("SELECT address, balance, nonce FROM accounts")
 	if err != nil {
@@ -86,13 +103,9 @@ func (store *store) load() (chainState, error) {
 	if err := rows.Err(); err != nil {
 		return chainState{}, err
 	}
-	if len(state.appHash) != 0 {
-		hash := state.accounts.Hash()
-		if !bytes.Equal(hash[:], state.appHash) {
-			return chainState{}, errors.New("stored accounts do not match the committed AppHash")
-		}
-	} else if len(state.accounts) != 0 {
-		return chainState{}, errors.New("stored accounts are missing a committed AppHash")
+	hash := state.hash(nil)
+	if !bytes.Equal(hash[:], state.appHash) {
+		return chainState{}, errors.New("stored state does not match the committed AppHash")
 	}
 	if err := tx.Commit(); err != nil {
 		return chainState{}, err
@@ -110,10 +123,26 @@ func (store *store) save(ctx context.Context, chainID string, previousHeight int
 	if err := writeBlock(ctx, tx, chainID, previousHeight, block); err != nil {
 		return err
 	}
+	if err := writeRewards(ctx, tx, previousHeight, block.rewards); err != nil {
+		return err
+	}
 	if err := writeAccounts(ctx, tx, block.changes); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func writeRewards(ctx context.Context, tx *sql.Tx, previousHeight int64, rewards rewardState) error {
+	if previousHeight == 0 {
+		payouts, err := json.Marshal(rewards.payouts)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO rewards (id, reserve, payouts) VALUES (1, ?, ?)", rewards.reserve, payouts)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE rewards SET reserve = ? WHERE id = 1", rewards.reserve)
+	return err
 }
 
 func writeBlock(ctx context.Context, tx *sql.Tx, chainID string, previousHeight int64, block *pendingBlock) error {
