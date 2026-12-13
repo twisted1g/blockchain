@@ -69,20 +69,24 @@ type TxResult struct {
 // Broadcast returns the hash even if the node's reply is lost or times out.
 func (client *Client) Broadcast(ctx context.Context, data []byte) (TxResult, error) {
 	tx := types.Tx(data)
-	result := TxResult{Hash: hex.EncodeToString(tx.Hash())}
+	hash := hex.EncodeToString(tx.Hash())
 	response, err := client.rpc.BroadcastTxCommit(ctx, tx)
 	if err != nil {
-		return result, err
+		return TxResult{Hash: hash}, err
 	}
 	if response.CheckTx.Code != 0 {
-		result.Code = response.CheckTx.Code
-		result.Log = response.CheckTx.Log
-		return result, nil
+		return TxResult{
+			Hash: hash,
+			Code: response.CheckTx.Code,
+			Log:  response.CheckTx.Log,
+		}, nil
 	}
-	result.Height = response.Height
-	result.Code = response.TxResult.Code
-	result.Log = response.TxResult.Log
-	return result, nil
+	return TxResult{
+		Hash:   hash,
+		Height: response.Height,
+		Code:   response.TxResult.Code,
+		Log:    response.TxResult.Log,
+	}, nil
 }
 
 func (client *Client) Tx(ctx context.Context, hash []byte) (TxResult, error) {

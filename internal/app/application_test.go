@@ -61,6 +61,9 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	if finalized.TxResults[0].Code != uint32(ledger.CodeOK) || finalized.TxResults[1].Code != uint32(ledger.CodeInvalidNonce) {
 		t.Fatalf("unexpected execution results: %v", finalized.TxResults)
 	}
+	// A local ABCI caller can modify its response before the block is committed.
+	wantHash := bytes.Clone(finalized.AppHash)
+	clear(finalized.AppHash)
 	checkBalance(t, application, sender, 3, ledger.Account{Balance: 100})
 	checkBalance(t, application, recipient, 3, ledger.Account{})
 
@@ -97,7 +100,7 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	checkBalance(t, reopened, sender, 4, ledger.Account{Balance: 90, Nonce: 1})
 	checkBalance(t, reopened, recipient, 4, ledger.Account{Balance: 10})
 	info, err := reopened.Info(ctx, &abci.RequestInfo{})
-	if err != nil || info.LastBlockHeight != 4 || !bytes.Equal(info.LastBlockAppHash, finalized.AppHash) {
+	if err != nil || info.LastBlockHeight != 4 || !bytes.Equal(info.LastBlockAppHash, wantHash) {
 		t.Fatalf("Info after restart: %v, %v", info, err)
 	}
 	after, err := reopened.CheckTx(ctx, &abci.RequestCheckTx{Tx: data})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 
@@ -11,38 +12,38 @@ import (
 	"github.com/twisted1g/blockchain/internal/rpcclient"
 )
 
-type transferRequest struct {
+type transferFlags struct {
 	keyFile   string
 	recipient string
 	amount    int64
 }
 
 func (opts *cli) transfer() *cobra.Command {
-	var request transferRequest
+	var flags transferFlags
 	cmd := &cobra.Command{
 		Use:   "transfer --key FILE --to ADDRESS --amount UNITS",
 		Short: "Sign and send a transfer and wait for confirmation",
 		Args:  cobra.NoArgs,
-		RunE:  opts.withRPC(request.run),
+		RunE:  opts.withRPC(flags.run),
 	}
-	cmd.Flags().StringVar(&request.keyFile, "key", "", "sender's private key file")
-	cmd.Flags().StringVar(&request.recipient, "to", "", "recipient address")
-	cmd.Flags().Int64Var(&request.amount, "amount", 0, "amount in minimal units")
+	cmd.Flags().StringVar(&flags.keyFile, "key", "", "sender's private key file")
+	cmd.Flags().StringVar(&flags.recipient, "to", "", "recipient address")
+	cmd.Flags().Int64Var(&flags.amount, "amount", 0, "amount in minimal units")
 	cmd.MarkFlagRequired("key")
 	cmd.MarkFlagRequired("to")
 	cmd.MarkFlagRequired("amount")
 	return cmd
 }
 
-func (request *transferRequest) run(cmd *cobra.Command, _ []string, ctx context.Context, client *rpcclient.Client) error {
-	if request.amount <= 0 {
+func (flags *transferFlags) run(cmd *cobra.Command, _ []string, ctx context.Context, client *rpcclient.Client) error {
+	if flags.amount <= 0 {
 		return errors.New("--amount must be positive")
 	}
-	recipient, err := ledger.ParseAddress(request.recipient)
+	recipient, err := ledger.ParseAddress(flags.recipient)
 	if err != nil {
 		return fmt.Errorf("recipient: %w", err)
 	}
-	key, err := readKey(request.keyFile)
+	key, err := readKey(flags.keyFile)
 	if err != nil {
 		return err
 	}
@@ -59,7 +60,7 @@ func (request *transferRequest) run(cmd *cobra.Command, _ []string, ctx context.
 		Version:   ledger.TransactionVersion,
 		ChainID:   status.ChainID,
 		Recipient: recipient,
-		Amount:    request.amount,
+		Amount:    flags.amount,
 		Nonce:     account.Nonce,
 	}
 	if err := tx.Sign(key); err != nil {
@@ -75,9 +76,21 @@ func (request *transferRequest) run(cmd *cobra.Command, _ []string, ctx context.
 		fmt.Fprintf(cmd.OutOrStdout(), "hash=%s status=unknown\n", result.Hash)
 		return fmt.Errorf("transfer confirmation unavailable: %w", err)
 	}
-	printTx(cmd, result)
+	printTx(cmd.OutOrStdout(), result)
 	if result.Code != 0 {
 		return fmt.Errorf("transfer rejected (code %d): %s", result.Code, result.Log)
 	}
 	return nil
+}
+
+func printTx(out io.Writer, result rpcclient.TxResult) {
+	switch {
+	case result.Height == 0:
+		fmt.Fprintf(out, "hash=%s status=rejected code=%d log=%q\n", result.Hash, result.Code, result.Log)
+	case result.Code != 0:
+		fmt.Fprintf(out, "hash=%s status=failed height=%d code=%d log=%q\n",
+			result.Hash, result.Height, result.Code, result.Log)
+	default:
+		fmt.Fprintf(out, "hash=%s status=confirmed height=%d\n", result.Hash, result.Height)
+	}
 }

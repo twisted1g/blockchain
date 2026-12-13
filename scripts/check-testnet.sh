@@ -2,19 +2,21 @@
 set -eu
 umask 077
 
-sender_key=/wallet/sender.key
-work=/wallet/.smoke
-sender=$(bcctl address --key "$sender_key")
-if [ "$1" = four ]; then
-    mkdir "$work"
-    bcctl keygen --out "$work/recipient.key" >/dev/null
-fi
-recipient=$(bcctl address --key "$work/recipient.key")
-
 die() {
     printf '%s\n' "$*" >&2
     exit 1
 }
+
+[ "$#" -eq 1 ] || die "Usage: check-testnet.sh STEP"
+step=$1
+sender_key=/wallet/sender.key
+work=/wallet/.smoke
+sender=$(bcctl address --key "$sender_key")
+if [ "$step" = four ]; then
+    mkdir "$work"
+    bcctl keygen --out "$work/recipient.key" >/dev/null
+fi
+recipient=$(bcctl address --key "$work/recipient.key")
 
 expect() {
     [ "$1" = "$2" ] || die "$3: expected $1, got $2"
@@ -31,14 +33,16 @@ rpc() (
     printf '%s\n' "$response" | jq -ce '.result'
 )
 
-field() {
-    for entry in $2; do
-        case "$entry" in
-            "$1="*) printf '%s\n' "${entry#*=}"; return ;;
-        esac
-    done
-    die "Missing $1 in: $2"
-}
+field() (
+    line=" $2"
+    case "$line" in
+        *" $1="*)
+            value=${line#*" $1="}
+            printf '%s\n' "${value%%[[:space:]]*}"
+            ;;
+        *) die "Missing $1 in: $2" ;;
+    esac
+)
 
 wait_for() {
     attempts=0
@@ -73,6 +77,7 @@ check_chain() (
     shift
     wait_for reached_height "$((height + 1))" "$@"
     reference=$(block_identity "$1" "$height")
+    shift
     for node do
         actual=$(block_identity "$node" "$height")
         expect "$reference" "$actual" "block hash and AppHash on $node at height $height"
@@ -112,7 +117,7 @@ check_replay() (
         die "Expected the signed transaction to be rejected on replay: $response"
 )
 
-case "$1" in
+case "$step" in
     four)
         wait_for reached_height 2 node0 node1 node2 node3
         validators=$(rpc node0 validators)
@@ -175,5 +180,5 @@ case "$1" in
         done
         echo "All four validators preserved balances, nonces and the indexed transaction."
         ;;
-    *) die "Unknown test step: $1" ;;
+    *) die "Unknown test step: $step" ;;
 esac

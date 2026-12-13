@@ -2,9 +2,7 @@ package ledger
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"math"
 	"unicode/utf8"
@@ -13,31 +11,10 @@ import (
 const (
 	TransactionVersion = 1
 	txHeaderSize       = 3 // version and uint16 chain ID length
-	txFieldsSize       = ed25519.PublicKeySize + sha256.Size + 8 + 8
+	txFieldsSize       = ed25519.PublicKeySize + len(Address{}) + 8 + 8
 )
 
 var ErrTransactionFormat = errors.New("invalid transaction format")
-
-type Address [sha256.Size]byte
-
-func ParseAddress(text string) (Address, error) {
-	var address Address
-	if len(text) != hex.EncodedLen(len(address)) {
-		return address, errors.New("address must contain 64 hexadecimal digits")
-	}
-	if _, err := hex.Decode(address[:], []byte(text)); err != nil {
-		return Address{}, errors.New("address must contain 64 hexadecimal digits")
-	}
-	return address, nil
-}
-
-func (address Address) String() string {
-	return hex.EncodeToString(address[:])
-}
-
-func AddressFromPublicKey(publicKey [ed25519.PublicKeySize]byte) Address {
-	return sha256.Sum256(publicKey[:])
-}
 
 type Transaction struct {
 	Version   uint8
@@ -107,8 +84,8 @@ func DecodeTransaction(data []byte) (Transaction, error) {
 	fields := data[chainEnd:]
 	copy(tx.SenderKey[:], fields[:ed25519.PublicKeySize])
 	fields = fields[ed25519.PublicKeySize:]
-	copy(tx.Recipient[:], fields[:sha256.Size])
-	fields = fields[sha256.Size:]
+	copy(tx.Recipient[:], fields[:len(tx.Recipient)])
+	fields = fields[len(tx.Recipient):]
 	tx.Amount = int64(binary.BigEndian.Uint64(fields[:8]))
 	tx.Nonce = int64(binary.BigEndian.Uint64(fields[8:16]))
 	copy(tx.Signature[:], fields[16:])

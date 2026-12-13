@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -16,7 +17,7 @@ import (
 
 type Application struct {
 	abci.BaseApplication
-	mu            sync.Mutex
+	mu            sync.RWMutex
 	store         *store
 	committed     chainState
 	initialHeight int64
@@ -37,20 +38,20 @@ type pendingBlock struct {
 }
 
 func Open(path string) (*Application, error) {
-	store, err := openStore(path)
+	stateStore, err := openStore(path)
 	if err != nil {
 		return nil, err
 	}
-	committed, err := store.load()
+	committed, err := stateStore.load()
 	if err != nil {
-		store.db.Close()
+		stateStore.close()
 		return nil, fmt.Errorf("load application state: %w", err)
 	}
-	return &Application{store: store, committed: committed}, nil
+	return &Application{store: stateStore, committed: committed}, nil
 }
 
 func (app *Application) Close() error {
-	return app.store.db.Close()
+	return app.store.close()
 }
 
 func (app *Application) InitChain(_ context.Context, req *abci.RequestInitChain) (*abci.ResponseInitChain, error) {
@@ -68,32 +69,35 @@ func (app *Application) InitChain(_ context.Context, req *abci.RequestInitChain)
 	app.committed = state
 	app.initialHeight = max(1, req.InitialHeight)
 	app.pending = nil
-	return &abci.ResponseInitChain{AppHash: state.appHash}, nil
+	return &abci.ResponseInitChain{AppHash: slices.Clone(state.appHash)}, nil
 }
 
 func (app *Application) Info(context.Context, *abci.RequestInfo) (*abci.ResponseInfo, error) {
-	app.mu.Lock()
-	defer app.mu.Unlock()
+	app.mu.RLock()
+	defer app.mu.RUnlock()
 
-	return &abci.ResponseInfo{LastBlockHeight: app.committed.height, LastBlockAppHash: app.committed.appHash}, nil
+	return &abci.ResponseInfo{
+		LastBlockHeight:  app.committed.height,
+		LastBlockAppHash: slices.Clone(app.committed.appHash),
+	}, nil
 }
 
 func (app *Application) CheckTx(_ context.Context, req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error) {
-	app.mu.Lock()
-	defer app.mu.Unlock()
+	app.mu.RLock()
+	defer app.mu.RUnlock()
 
 	code := ledger.CheckTransfer(app.committed.chainID, app.committed.accounts, req.Tx)
 	return &abci.ResponseCheckTx{Code: uint32(code), Log: code.String()}, nil
 }
 
 func (app *Application) InsertTx(context.Context, *abci.RequestInsertTx) (*abci.ResponseInsertTx, error) {
-	// The node uses CometBFT's flood mempool rather than managing a mempool in ABCI.
+	// The flood mempool submits transactions through CheckTx.
 	return &abci.ResponseInsertTx{Code: uint32(ledger.CodeInvalidFormat)}, nil
 }
 
 func (app *Application) Query(_ context.Context, req *abci.RequestQuery) (*abci.ResponseQuery, error) {
-	app.mu.Lock()
-	defer app.mu.Unlock()
+	app.mu.RLock()
+	defer app.mu.RUnlock()
 
 	switch {
 	case req.Path != api.BalancePath:
@@ -123,16 +127,23 @@ func (app *Application) FinalizeBlock(_ context.Context, req *abci.RequestFinali
 		return nil, fmt.Errorf("cannot finalize block at height %d (expected %d on an initialized chain)", req.Height, want)
 	}
 	result := ledger.ExecuteBlock(app.committed.chainID, app.committed.accounts, req.Txs)
-	hash := result.AppHash[:]
-	if len(app.committed.appHash) == 0 {
-		hash = nil // Preserve the original hash when replaying or extending the unfunded legacy chain.
+	changes := result.Changes
+	if app.committed.height == 0 {
+		// The first commit also persists the accounts funded in genesis.
+		changes = maps.Clone(app.committed.accounts)
+		maps.Copy(changes, result.Changes)
+	}
+	var hash []byte
+	// Genesis without app_state uses an empty AppHash for legacy replay.
+	if len(app.committed.appHash) > 0 {
+		hash = result.AppHash[:]
 	}
 	txResults := make([]*abci.ExecTxResult, len(result.Codes))
 	for i, code := range result.Codes {
 		txResults[i] = &abci.ExecTxResult{Code: uint32(code), Log: code.String()}
 	}
-	app.pending = &pendingBlock{height: req.Height, appHash: hash, changes: result.Changes}
-	return &abci.ResponseFinalizeBlock{AppHash: hash, TxResults: txResults}, nil
+	app.pending = &pendingBlock{height: req.Height, appHash: hash, changes: changes}
+	return &abci.ResponseFinalizeBlock{AppHash: slices.Clone(hash), TxResults: txResults}, nil
 }
 
 func (app *Application) Commit(ctx context.Context, _ *abci.RequestCommit) (*abci.ResponseCommit, error) {
@@ -143,12 +154,7 @@ func (app *Application) Commit(ctx context.Context, _ *abci.RequestCommit) (*abc
 	if block == nil {
 		return nil, errors.New("cannot commit without a finalized block")
 	}
-	changes := block.changes
-	if app.committed.height == 0 {
-		changes = maps.Clone(app.committed.accounts)
-		maps.Copy(changes, block.changes)
-	}
-	if err := app.store.save(ctx, app.committed.chainID, app.committed.height, block, changes); err != nil {
+	if err := app.store.save(ctx, app.committed.chainID, app.committed.height, block); err != nil {
 		return nil, fmt.Errorf("commit block at height %d: %w", block.height, err)
 	}
 	maps.Copy(app.committed.accounts, block.changes)

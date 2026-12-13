@@ -18,6 +18,10 @@ type store struct {
 	db *sql.DB
 }
 
+func (store *store) close() error {
+	return store.db.Close()
+}
+
 func openStore(path string) (*store, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -96,48 +100,64 @@ func (store *store) load() (chainState, error) {
 	return state, nil
 }
 
-func (store *store) save(ctx context.Context, chainID string, previousHeight int64, block *pendingBlock, changes ledger.State) error {
+func (store *store) save(ctx context.Context, chainID string, previousHeight int64, block *pendingBlock) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
+	if err := writeBlock(ctx, tx, chainID, previousHeight, block); err != nil {
+		return err
+	}
+	if err := writeAccounts(ctx, tx, block.changes); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func writeBlock(ctx context.Context, tx *sql.Tx, chainID string, previousHeight int64, block *pendingBlock) error {
 	if previousHeight == 0 {
-		_, err = tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO committed_block (id, chain_id, height, app_hash) VALUES (1, ?, ?, ?)
 		`, chainID, block.height, block.appHash)
-	} else {
-		var updated sql.Result
-		updated, err = tx.ExecContext(ctx, `
-			UPDATE committed_block SET height = ?, app_hash = ?
-			WHERE id = 1 AND height = ? AND chain_id = ?
-		`, block.height, block.appHash, previousHeight, chainID)
-		if err == nil {
-			var count int64
-			count, err = updated.RowsAffected()
-			if err == nil && count != 1 {
-				return errors.New("committed block changed in SQLite")
-			}
-		}
+		return err
 	}
+
+	updated, err := tx.ExecContext(ctx, `
+		UPDATE committed_block SET height = ?, app_hash = ?
+		WHERE id = 1 AND height = ? AND chain_id = ?
+	`, block.height, block.appHash, previousHeight, chainID)
 	if err != nil {
 		return err
 	}
-	if len(changes) > 0 {
-		writeAccount, err := tx.PrepareContext(ctx, `
-			INSERT INTO accounts (address, balance, nonce) VALUES (?, ?, ?)
-			ON CONFLICT(address) DO UPDATE SET balance = excluded.balance, nonce = excluded.nonce
-		`)
-		if err != nil {
+	count, err := updated.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("committed block changed in SQLite")
+	}
+	return nil
+}
+
+func writeAccounts(ctx context.Context, tx *sql.Tx, accounts ledger.State) error {
+	if len(accounts) == 0 {
+		return nil
+	}
+	upsert, err := tx.PrepareContext(ctx, `
+		INSERT INTO accounts (address, balance, nonce) VALUES (?, ?, ?)
+		ON CONFLICT(address) DO UPDATE SET balance = excluded.balance, nonce = excluded.nonce
+	`)
+	if err != nil {
+		return err
+	}
+	defer upsert.Close()
+
+	for address, account := range accounts {
+		if _, err := upsert.ExecContext(ctx, address[:], account.Balance, account.Nonce); err != nil {
 			return err
 		}
-		defer writeAccount.Close()
-		for address, account := range changes {
-			if _, err := writeAccount.ExecContext(ctx, address[:], account.Balance, account.Nonce); err != nil {
-				return err
-			}
-		}
 	}
-	return tx.Commit()
+	return nil
 }

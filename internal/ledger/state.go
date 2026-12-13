@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
-	"maps"
 	"math"
 	"slices"
 )
@@ -32,34 +31,28 @@ const (
 	CodeOverflow
 )
 
+var codeMessages = [...]string{
+	CodeOK:                "ok",
+	CodeInvalidFormat:     "invalid transaction format",
+	CodeWrongChain:        "wrong chain ID",
+	CodeInvalidSignature:  "invalid signature",
+	CodeInvalidAmount:     "amount must be positive",
+	CodeSelfTransfer:      "sender and recipient must differ",
+	CodeInvalidNonce:      "incorrect nonce",
+	CodeInsufficientFunds: "insufficient funds",
+	CodeOverflow:          "account balance or nonce would overflow",
+}
+
 func (code Code) String() string {
-	switch code {
-	case CodeOK:
-		return "ok"
-	case CodeInvalidFormat:
-		return "invalid transaction format"
-	case CodeWrongChain:
-		return "wrong chain ID"
-	case CodeInvalidSignature:
-		return "invalid signature"
-	case CodeInvalidAmount:
-		return "amount must be positive"
-	case CodeSelfTransfer:
-		return "sender and recipient must differ"
-	case CodeInvalidNonce:
-		return "incorrect nonce"
-	case CodeInsufficientFunds:
-		return "insufficient funds"
-	case CodeOverflow:
-		return "account balance or nonce would overflow"
-	default:
+	if code >= Code(len(codeMessages)) {
 		return "unknown transaction result"
 	}
+	return codeMessages[code]
 }
 
 // CheckTransfer runs the same validation as block execution against a snapshot.
 func CheckTransfer(chainID string, snapshot State, data []byte) Code {
-	return executeTransfer(chainID, snapshot, make(State, 2), data)
+	return executeTransfer(chainID, snapshot, nil, data)
 }
 
 type BlockResult struct {
@@ -77,14 +70,14 @@ func ExecuteBlock(chainID string, snapshot State, transactions [][]byte) BlockRe
 		codes[i] = executeTransfer(chainID, snapshot, changes, data)
 	}
 
-	state := snapshot
-	if len(changes) > 0 {
-		state = maps.Clone(snapshot)
-		maps.Copy(state, changes)
+	return BlockResult{
+		Changes: changes,
+		Codes:   codes,
+		AppHash: snapshot.hashWithChanges(changes),
 	}
-	return BlockResult{Changes: changes, Codes: codes, AppHash: state.Hash()}
 }
 
+// A nil changes map makes this a read-only check.
 func executeTransfer(chainID string, snapshot, changes State, data []byte) Code {
 	tx, err := DecodeTransaction(data)
 	if err != nil {
@@ -115,6 +108,9 @@ func executeTransfer(chainID string, snapshot, changes State, data []byte) Code 
 	if sender.Nonce == math.MaxInt64 || recipient.Balance > math.MaxInt64-tx.Amount {
 		return CodeOverflow
 	}
+	if changes == nil {
+		return CodeOK
+	}
 
 	sender.Balance -= tx.Amount
 	sender.Nonce++
@@ -133,19 +129,31 @@ func lookupAccount(snapshot, changes State, address Address) Account {
 
 // Hash computes SHA-256 over fixed-width account records sorted by address.
 func (state State) Hash() [sha256.Size]byte {
-	addresses := slices.Collect(maps.Keys(state))
-	slices.SortFunc(addresses, func(a, b Address) int { return bytes.Compare(a[:], b[:]) })
+	return state.hashWithChanges(nil)
+}
+
+func (state State) hashWithChanges(changes State) [sha256.Size]byte {
+	addresses := make([]Address, 0, len(state))
+	for address := range state {
+		addresses = append(addresses, address)
+	}
+	for address := range changes {
+		if _, exists := state[address]; !exists {
+			addresses = append(addresses, address)
+		}
+	}
+	slices.SortFunc(addresses, func(a, b Address) int {
+		return bytes.Compare(a[:], b[:])
+	})
 
 	digest := sha256.New()
 	var values [16]byte
 	for _, address := range addresses {
-		account := state[address]
+		account := lookupAccount(state, changes, address)
 		binary.BigEndian.PutUint64(values[:8], uint64(account.Balance))
 		binary.BigEndian.PutUint64(values[8:], uint64(account.Nonce))
 		digest.Write(address[:])
 		digest.Write(values[:])
 	}
-	var result [sha256.Size]byte
-	copy(result[:], digest.Sum(nil))
-	return result
+	return [sha256.Size]byte(digest.Sum(nil))
 }

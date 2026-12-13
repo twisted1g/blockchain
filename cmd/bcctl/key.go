@@ -25,8 +25,8 @@ func keygen() *cobra.Command {
 			if err := writeKey(filename, key); err != nil {
 				return fmt.Errorf("save key: %w", err)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&filename, "out", "", "new private key file")
@@ -45,8 +45,8 @@ func address() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
-			return nil
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&filename, "key", "", "private key file")

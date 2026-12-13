@@ -38,8 +38,9 @@ create_testnet() (
     trap 'rm -rf -- "$staging"' EXIT
 
     bcnode testnet --home "$staging/comet" --o "$staging/testnet" --v "$#"
+    genesis="$staging/testnet/node0/config/genesis.json"
     jq --arg address "$address" '.app_state = {accounts: [{address: $address, balance: 100}]}' \
-        "$staging/testnet/node0/config/genesis.json" > "$staging/genesis.json"
+        "$genesis" > "$staging/genesis.json"
     for node do
         cp "$staging/genesis.json" "$staging/testnet/$node/config/genesis.json"
     done
@@ -48,11 +49,11 @@ create_testnet() (
 
 install_node() (
     node=$1
-    source="$bootstrap/$node"
-    destination="/nodes/$node/home"
-    if [ -d "$destination" ]; then
+    template="$bootstrap/$node"
+    node_home="/nodes/$node/home"
+    if [ -d "$node_home" ]; then
         for file in genesis.json priv_validator_key.json node_key.json; do
-            cmp "$source/config/$file" "$destination/config/$file"
+            cmp "$template/config/$file" "$node_home/config/$file"
         done
         return
     fi
@@ -62,8 +63,8 @@ install_node() (
     fi
     staging=$(mktemp -d "/nodes/$node/.init.XXXXXX")
     trap 'rm -rf -- "$staging"' EXIT
-    cp -R "$source/." "$staging/"
-    mv "$staging" "$destination"
+    cp -R "$template/." "$staging/"
+    mv "$staging" "$node_home"
 )
 
 set -- node0 node1 node2 node3
