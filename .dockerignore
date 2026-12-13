@@ -7,3 +7,4 @@
 !internal/**
 !scripts/
 !scripts/init-testnet.sh
+!scripts/check-testnet.sh

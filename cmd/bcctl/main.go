@@ -38,7 +38,7 @@ func newCLI() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&opts.endpoint, "rpc", "http://127.0.0.1:26657", "CometBFT RPC URL")
 	root.PersistentFlags().DurationVar(&opts.timeout, "timeout", 15*time.Second, "RPC operation deadline")
-	root.AddCommand(keygen(), opts.balance(), opts.transfer(), opts.tx(), opts.status())
+	root.AddCommand(keygen(), address(), opts.balance(), opts.transfer(), opts.tx(), opts.status())
 	return root
 }
 
