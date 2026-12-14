@@ -49,6 +49,20 @@ services:
     <<: *validator
     volumes: [node3:/node]
     ports: ["127.0.0.1:${BC_RPC_PORT_3-26687}:26657"]
+  api:
+    image: *local-image
+    pull_policy: never
+    entrypoint: [bcapi]
+    command: [--listen, "0.0.0.0:8080", --rpc, "http://node0:26657", --cors-origins, "${BC_API_CORS_ORIGINS:-}"]
+    depends_on:
+      node0:
+        condition: service_healthy
+    ports: ["127.0.0.1:${BC_API_PORT-8080}:8080"]
+    healthcheck:
+      test: [CMD, wget, -q, -T, "2", -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
   cli:
     profiles: [tools]
     image: *local-image
@@ -62,6 +76,7 @@ services:
       context: .
       target: source
     command: [go, test, ./...]
+    volumes: [wallet:/wallet]
 
 volumes:
   bootstrap:

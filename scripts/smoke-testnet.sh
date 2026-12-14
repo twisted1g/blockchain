@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 compose=(docker compose -p "blockchain-smoke-$BASHPID-$RANDOM")
-export BC_GENESIS_ADDRESS='' BC_RPC_PORT_0='' BC_RPC_PORT_1='' BC_RPC_PORT_2='' BC_RPC_PORT_3=''
+export BC_GENESIS_ADDRESS='' BC_RPC_PORT_0='' BC_RPC_PORT_1='' BC_RPC_PORT_2='' BC_RPC_PORT_3='' BC_API_PORT=''
 
 cleanup() {
     local status=$?
@@ -11,7 +11,7 @@ cleanup() {
     if (( status != 0 )); then
         "${compose[@]}" logs --tail=25 >&2 || true
     fi
-    "${compose[@]}" down --volumes --rmi all || status=1
+    "${compose[@]}" --profile tools down --volumes --rmi all || status=1
     exit "$status"
 }
 trap cleanup EXIT
@@ -31,12 +31,21 @@ check three
 "${compose[@]}" stop node2
 check two
 
-"${compose[@]}" start --wait --wait-timeout 120 node2
+"${compose[@]}" start node2
 check quorum
 
-"${compose[@]}" start --wait --wait-timeout 120 node3
+"${compose[@]}" start node3
 check recovered
 
 "${compose[@]}" down
 "${compose[@]}" up --no-build --wait --wait-timeout 120
 check restarted
+
+"${compose[@]}" run --build --rm --no-deps -T \
+    -e BC_API_SMOKE_MODE=send -e BC_API_URL=http://api:8080 \
+    test go test ./... -count=1 -v
+"${compose[@]}" down
+"${compose[@]}" up --no-build --wait --wait-timeout 120
+"${compose[@]}" run --rm --no-deps -T \
+    -e BC_API_SMOKE_MODE=verify -e BC_API_URL=http://api:8080 \
+    test go test ./internal/httpapi -run '^TestTestnetAPI$' -count=1 -v

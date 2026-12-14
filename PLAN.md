@@ -6,9 +6,13 @@
 | --- | --- |
 | `cmd/bcnode` | Сборка узла и подключение приложения к CometBFT |
 | `cmd/bcctl` | Команды кошелька и запросы к узлу |
+| `cmd/bcapi` | Запуск HTTP API для кошелька и обозревателя |
+| `internal/httpapi` | HTTP-контракт, обработчики и пагинация |
 | `internal/rpcclient` | Вызовы CometBFT RPC |
 | `internal/app` | Genesis, методы ABCI и SQLite |
 | `internal/ledger` | Адреса, двоичный формат транзакций, исполнение и хеш состояния |
+
+`bcapi` использует тот же RPC-клиент, что и CLI. Контракт HTTP API, правила пагинации и результаты отправки описаны в [API.md](API.md).
 
 ## Genesis
 
