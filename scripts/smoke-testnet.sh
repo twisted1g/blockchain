@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 compose=(docker compose -p "blockchain-smoke-$BASHPID-$RANDOM")
-export BC_GENESIS_ADDRESS='' BC_RPC_PORT_0='' BC_RPC_PORT_1='' BC_RPC_PORT_2='' BC_RPC_PORT_3='' BC_API_PORT=''
+export BC_GENESIS_ADDRESS='' BC_RPC_PORT_0='' BC_RPC_PORT_1='' BC_RPC_PORT_2='' BC_RPC_PORT_3='' BC_API_PORT='' BC_WEB_PORT=''
 
 cleanup() {
     local status=$?

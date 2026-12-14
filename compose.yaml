@@ -70,6 +70,18 @@ services:
     entrypoint: [bcctl, --rpc, "http://node0:26657"]
     command: [--help]
     volumes: [wallet:/wallet]
+  web:
+    image: ${COMPOSE_PROJECT_NAME:-blockchain}-web:local
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports: ["127.0.0.1:${BC_WEB_PORT-3000}:8080"]
+    healthcheck:
+      test: [CMD, wget, -q, -T, "2", -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
   test:
     profiles: [tools]
     build:
