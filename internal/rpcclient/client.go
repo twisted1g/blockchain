@@ -2,8 +2,10 @@ package rpcclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
@@ -73,11 +75,36 @@ type TxResult struct {
 	Log    string `json:"log"`
 }
 
+func (tx TxResult) Status() string {
+	switch {
+	case tx.Height == 0:
+		return "rejected"
+	case tx.Code != 0:
+		return "failed"
+	default:
+		return "confirmed"
+	}
+}
+
+func ParseTxHash(value string) ([]byte, error) {
+	hash := make([]byte, sha256.Size)
+	if len(value) != hex.EncodedLen(len(hash)) {
+		return nil, errors.New("transaction hash must contain 64 hexadecimal digits")
+	}
+	if _, err := hex.Decode(hash, []byte(value)); err != nil {
+		return nil, errors.New("transaction hash must contain 64 hexadecimal digits")
+	}
+	return hash, nil
+}
+
+func HashTransaction(data []byte) string {
+	return hex.EncodeToString(types.Tx(data).Hash())
+}
+
 // Broadcast returns the hash even if the node's reply is lost or times out.
 func (client *Client) Broadcast(ctx context.Context, data []byte) (TxResult, error) {
-	tx := types.Tx(data)
-	hash := hex.EncodeToString(tx.Hash())
-	response, err := client.rpc.BroadcastTxCommit(ctx, tx)
+	hash := HashTransaction(data)
+	response, err := client.rpc.BroadcastTxCommit(ctx, types.Tx(data))
 	if err != nil {
 		return TxResult{Hash: hash}, err
 	}

@@ -11,6 +11,7 @@ import (
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
 	"github.com/cometbft/cometbft/types"
 
+	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
 )
 
@@ -30,9 +31,14 @@ type Transaction struct {
 }
 
 func transaction(result *ctypes.ResultTx) Transaction {
+	data := []byte(result.Tx)
+	if data == nil {
+		data = []byte{}
+	}
 	tx := Transaction{
 		TxResult: TxResult{Hash: hex.EncodeToString(result.Hash), Height: result.Height, Code: result.TxResult.Code, Log: result.TxResult.Log},
-		Index:    result.Index, Bytes: result.Tx,
+		Index:    result.Index,
+		Bytes:    data,
 	}
 	if decoded, err := ledger.DecodeTransaction(result.Tx); err == nil {
 		tx.Sender = ledger.AddressFromPublicKey(decoded.SenderKey).String()
@@ -106,13 +112,10 @@ func (client *Client) IndexedHeight(ctx context.Context, maximum int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	if len(result.Blocks) == 0 {
+	if len(result.Blocks) == 0 || result.Blocks[0] == nil || result.Blocks[0].Block == nil {
 		return 0, ErrIndexNotReady
 	}
 	block := result.Blocks[0].Block
-	if block == nil {
-		return 0, ErrIndexNotReady
-	}
 	indexed, err := client.rpc.TxSearch(ctx, fmt.Sprintf("tx.height = %d", block.Height), false, &page, &size, "asc")
 	if err != nil {
 		return 0, err
@@ -124,13 +127,13 @@ func (client *Client) IndexedHeight(ctx context.Context, maximum int64) (int64, 
 }
 
 func (client *Client) Transfers(ctx context.Context, address ledger.Address, direction string, height int64, offset, limit int) ([]Transaction, error) {
-	if direction != "sender" && direction != "recipient" {
+	if direction != api.TransferSender && direction != api.TransferRecipient {
 		return nil, errors.New("invalid transfer direction")
 	}
 	if height < 1 || offset < 0 || limit < 1 || limit > 101 {
 		return nil, errors.New("invalid transfer range")
 	}
-	query := fmt.Sprintf("transfer.%s = '%s' AND tx.height <= %d", direction, address, height)
+	query := fmt.Sprintf("%s.%s = '%s' AND tx.height <= %d", api.TransferEvent, direction, address, height)
 	items := make([]Transaction, 0, limit)
 	size := 100
 	for len(items) < limit {
@@ -144,6 +147,9 @@ func (client *Client) Transfers(ctx context.Context, address ledger.Address, dir
 			break
 		}
 		for _, tx := range result.Txs[skip:] {
+			if tx == nil {
+				return nil, errors.New("missing indexed transaction")
+			}
 			items = append(items, transaction(tx))
 			offset++
 			if len(items) == limit {

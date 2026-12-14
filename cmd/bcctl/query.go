@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -56,9 +53,9 @@ func (opts *cli) tx() *cobra.Command {
 		Short: "Look up the result and block height of a transaction",
 		Args:  cobra.ExactArgs(1),
 		RunE: opts.withRPC(func(cmd *cobra.Command, args []string, ctx context.Context, client *rpcclient.Client) error {
-			hash, err := hex.DecodeString(args[0])
-			if err != nil || len(hash) != sha256.Size {
-				return errors.New("transaction hash must contain 64 hexadecimal digits")
+			hash, err := rpcclient.ParseTxHash(args[0])
+			if err != nil {
+				return err
 			}
 			result, err := client.Tx(ctx, hash)
 			if err != nil {

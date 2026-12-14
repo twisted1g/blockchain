@@ -37,33 +37,56 @@ async function database(): Promise<IDBDatabase> {
       request.result.createObjectStore('wallet')
       request.result.createObjectStore('pending')
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
     request.onerror = () =>
       reject(
         new Error(
           'Не удалось открыть хранилище кошелька. Проверьте настройки браузера.',
         ),
       )
-    request.onblocked = () =>
+    request.onblocked = () => {
+      // The open request can still succeed after another tab releases the DB.
+      request.onsuccess = () => request.result.close()
       reject(new Error('Закройте другие вкладки кошелька и повторите попытку.'))
+    }
   })
 }
 
-async function read<T>(store: string, key: string): Promise<T | undefined> {
+type Store = 'wallet' | 'pending'
+
+async function transact<T>(
+  name: Store,
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore, tx: IDBTransaction) => () => T,
+  errorMessage: () => string,
+): Promise<T> {
   const db = await database()
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(store, 'readonly')
-      const request = tx.objectStore(store).get(key)
-      tx.oncomplete = () => resolve(request.result as T | undefined)
-      tx.onabort = () =>
-        reject(tx.error ?? new Error('Не удалось прочитать данные кошелька.'))
-      tx.onerror = () =>
-        reject(tx.error ?? new Error('Не удалось прочитать данные кошелька.'))
+      const tx = db.transaction(name, mode)
+      tx.onabort = () => reject(tx.error ?? new Error(errorMessage()))
+      const result = run(tx.objectStore(name), tx)
+      tx.oncomplete = () => resolve(result())
     })
   } finally {
     db.close()
   }
+}
+
+function read<T>(store: Store, key: string): Promise<T | undefined> {
+  return transact(
+    store,
+    'readonly',
+    (records) => {
+      const request = records.get(key)
+      return () => request.result as T | undefined
+    },
+    () => 'Не удалось прочитать данные кошелька.',
+  )
 }
 
 export function checkSupport(): void {
@@ -128,21 +151,20 @@ export async function createWallet(): Promise<Wallet> {
   } finally {
     seed.fill(0)
   }
-  const db = await database()
   let duplicate = false
   try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('wallet', 'readwrite')
-      const request = tx.objectStore('wallet').add(wallet, 'current')
-      request.onerror = () => {
-        duplicate = request.error?.name === 'ConstraintError'
-      }
-      tx.oncomplete = () => resolve()
-      tx.onabort = () =>
-        reject(tx.error ?? new Error('Не удалось сохранить ключ.'))
-      tx.onerror = () =>
-        reject(tx.error ?? new Error('Не удалось сохранить ключ.'))
-    })
+    await transact(
+      'wallet',
+      'readwrite',
+      (records) => {
+        const request = records.add(wallet, 'current')
+        request.onerror = () => {
+          duplicate = request.error?.name === 'ConstraintError'
+        }
+        return () => undefined
+      },
+      () => 'Не удалось сохранить ключ.',
+    )
   } catch (error) {
     if (!duplicate) {
       if (error instanceof DOMException && error.name === 'DataCloneError')
@@ -154,8 +176,6 @@ export async function createWallet(): Promise<Wallet> {
     const existing = await loadWallet()
     if (!existing) throw error
     return existing
-  } finally {
-    db.close()
   }
   const saved = await loadWallet()
   if (!saved || hex(saved.publicKey) !== hex(wallet.publicKey))
@@ -182,74 +202,57 @@ export async function signWalletTransfer(
   }
 }
 
+function pendingKey(chainId: string, sender: string): string {
+  return JSON.stringify([chainId, sender])
+}
+
 export function loadPending(
   chainId: string,
   sender: string,
 ): Promise<Pending | undefined> {
-  return read('pending', JSON.stringify([chainId, sender]))
+  return read('pending', pendingKey(chainId, sender))
 }
 
 export async function savedTransfers(sender: string): Promise<Pending[]> {
-  const db = await database()
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction('pending', 'readonly')
-      const request = tx.objectStore('pending').getAll()
-      tx.oncomplete = () =>
-        resolve(
-          (request.result as Pending[]).filter(
-            (item) => item.sender === sender,
-          ),
-        )
-      tx.onabort = () =>
-        reject(new Error('Не удалось прочитать сохранённые переводы.'))
-      tx.onerror = () =>
-        reject(new Error('Не удалось прочитать сохранённые переводы.'))
-    })
-  } finally {
-    db.close()
-  }
+  const entries = await transact(
+    'pending',
+    'readonly',
+    (records) => {
+      const request = records.getAll()
+      return () => request.result as Pending[]
+    },
+    () => 'Не удалось прочитать сохранённые переводы.',
+  )
+  return entries.filter((item) => item.sender === sender)
 }
 
-export async function savePending(
-  pending: Pending,
-  reserve = false,
-): Promise<void> {
-  const db = await database()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('pending', 'readwrite')
-      const store = tx.objectStore('pending')
-      const key = JSON.stringify([pending.chainId, pending.sender])
-      const request = store.get(key)
-      let conflict = false
+export function savePending(pending: Pending, reserve = false): Promise<void> {
+  const key = pendingKey(pending.chainId, pending.sender)
+  let conflict = false
+  return transact(
+    'pending',
+    'readwrite',
+    (records, tx) => {
+      const request = records.get(key)
       request.onsuccess = () => {
         const previous = request.result as Pending | undefined
-        if (reserve && previous?.status === 'unknown') {
+        if (reserve ? previous?.status === 'unknown' : previous?.hash !== pending.hash) {
           conflict = true
           tx.abort()
           return
         }
-        if (!reserve && previous && previous.hash !== pending.hash) {
-          conflict = true
-          tx.abort()
-          return
+        if (!reserve && previous) {
+          // Keep a committed result when a late response arrives from another tab.
+          if (previous.status === 'confirmed' || previous.status === 'failed') return
+          if (previous.status === 'rejected' && pending.status === 'unknown') return
         }
-        store.put(pending, key)
+        records.put(pending, key)
       }
-      tx.oncomplete = () => resolve()
-      tx.onabort = () =>
-        reject(
-          new Error(
-            conflict
-              ? 'В другой вкладке уже есть ожидающий перевод. Обновите кошелёк и проверьте его результат.'
-              : 'Не удалось сохранить результат перевода.',
-          ),
-        )
-      tx.onerror = () =>
-        reject(tx.error ?? new Error('Не удалось сохранить перевод.'))
-    })
-  } finally {
-    db.close()
-  }
+      return () => undefined
+    },
+    () =>
+      conflict
+        ? 'В другой вкладке изменился последний перевод. Обновите кошелёк и проверьте результат.'
+        : 'Не удалось сохранить результат перевода.',
+  )
 }

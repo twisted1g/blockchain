@@ -84,10 +84,10 @@ func (flags *transferFlags) run(cmd *cobra.Command, _ []string, ctx context.Cont
 }
 
 func printTx(out io.Writer, result rpcclient.TxResult) {
-	switch {
-	case result.Height == 0:
+	switch result.Status() {
+	case "rejected":
 		fmt.Fprintf(out, "hash=%s status=rejected code=%d log=%q\n", result.Hash, result.Code, result.Log)
-	case result.Code != 0:
+	case "failed":
 		fmt.Fprintf(out, "hash=%s status=failed height=%d code=%d log=%q\n",
 			result.Hash, result.Height, result.Code, result.Log)
 	default:

@@ -2,16 +2,14 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/twisted1g/blockchain/internal/ledger"
@@ -70,8 +68,8 @@ func New(backend Backend, timeout time.Duration, origins []string) http.Handler 
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Add("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); origin != "" {
-			w.Header().Add("Vary", "Origin")
 			if !s.origins[origin] {
 				fail(w, http.StatusForbidden, "origin_not_allowed", "origin is not allowed")
 				return
@@ -157,19 +155,9 @@ type transactionResponse struct {
 	Status string `json:"status"`
 }
 
-func txStatus(tx rpcclient.TxResult) string {
-	if tx.Height == 0 {
-		return "rejected"
-	}
-	if tx.Code != 0 {
-		return "failed"
-	}
-	return "confirmed"
-}
-
 func (s *Server) transaction(w http.ResponseWriter, r *http.Request) {
-	hash, err := hex.DecodeString(r.PathValue("hash"))
-	if err != nil || len(hash) != sha256.Size {
+	hash, err := rpcclient.ParseTxHash(r.PathValue("hash"))
+	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid_hash", "hash must contain 64 hexadecimal digits")
 		return
 	}
@@ -178,11 +166,12 @@ func (s *Server) transaction(w http.ResponseWriter, r *http.Request) {
 		backendError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, transactionResponse{Transaction: tx, Status: txStatus(tx.TxResult)})
+	respond(w, http.StatusOK, transactionResponse{Transaction: tx, Status: tx.Status()})
 }
 
 func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]) != "application/json" {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		return
 	}
@@ -192,7 +181,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	err := decoder.Decode(&body)
+	err = decoder.Decode(&body)
 	if err == nil {
 		var extra any
 		if trailing := decoder.Decode(&extra); trailing != io.EOF {
@@ -222,8 +211,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.backend.Broadcast(r.Context(), data)
 	if err != nil {
-		hash := sha256.Sum256(data)
-		respond(w, http.StatusAccepted, map[string]string{"hash": hex.EncodeToString(hash[:]), "status": "unknown"})
+		respond(w, http.StatusAccepted, map[string]string{"hash": rpcclient.HashTransaction(data), "status": "unknown"})
 		return
 	}
 	status := http.StatusOK
@@ -233,7 +221,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 	respond(w, status, struct {
 		rpcclient.TxResult
 		Status string `json:"status"`
-	}{result, txStatus(result)})
+	}{result, result.Status()})
 }
 
 func (s *Server) block(w http.ResponseWriter, r *http.Request) {

@@ -125,6 +125,7 @@ test('explorer decodes failed transactions with signed int64 fields', async () =
   const tx = await api.transaction(owner)
   assert.equal(tx.amount, -1n)
   assert.equal(tx.nonce, -9223372036854775808n)
+  await assert.rejects(api.transaction('0'.repeat(64)), /Хеш ответа не совпал/)
 })
 
 test('proxy HTML errors stay unavailable and do not clear uncertain submissions', async () => {

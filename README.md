@@ -61,6 +61,22 @@ curl --get --data-urlencode "query=\"transfer.sender = '$sender'\"" \
 
 ## Проверки
 
+### Без контейнеров
+
+Из корня репозитория с Go 1.27.5 и Node.js 22.18 или новее в поддерживаемой ветке Node.js:
+
+```sh
+go test ./...
+go vet ./...
+npm --prefix web ci
+npm --prefix web test
+npm --prefix web run build
+```
+
+Браузерные сценарии с имитацией API запускаются отдельно. [Инструкция для Playwright](web/README.md#проверки).
+
+### С локальным тестнетом
+
 ```sh
 docker compose run --build --rm -T test
 bash scripts/smoke-testnet.sh

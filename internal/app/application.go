@@ -67,6 +67,9 @@ func (app *Application) InitChain(_ context.Context, req *abci.RequestInitChain)
 	if app.committed.height != 0 {
 		return nil, errors.New("cannot initialize a chain with committed blocks")
 	}
+	if req.ChainId == "" {
+		return nil, errors.New("cannot initialize a chain without a chain ID")
+	}
 	state, err := decodeGenesis(req.AppStateBytes)
 	if err != nil {
 		return nil, fmt.Errorf("invalid genesis app_state: %w", err)
