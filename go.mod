@@ -5,6 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	github.com/cloudflare/circl v1.6.3
 	github.com/cometbft/cometbft v0.40.1
 	github.com/spf13/cobra v1.10.2
 	modernc.org/sqlite v1.39.1
@@ -15,7 +16,6 @@ require (
 	github.com/benbjohnson/clock v1.3.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cockroachdb/errors v1.11.3 // indirect
 	github.com/cockroachdb/fifo v0.0.0-20240606204812-0bbfbd93a7ce // indirect
 	github.com/cockroachdb/logtags v0.0.0-20230118201751-21c54148d20b // indirect

@@ -3,13 +3,13 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/crypto"
 
@@ -26,22 +26,35 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	}
 	defer application.Close()
 
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	sender := ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(key.Public().(ed25519.PublicKey)))
+	publicKey, key := mldsa65.NewKeyFromSeed(new([mldsa65.SeedSize]byte))
+	sender := ledger.AddressFromPublicKey([mldsa65.PublicKeySize]byte(publicKey.Bytes()))
 	recipient := ledger.Address{1}
 	proposer := [crypto.AddressSize]byte{1}
 	payout := ledger.Address{2}
 	genesis := fmt.Appendf(nil, `{
+		"protocol_version":2,
 		"accounts":[{"address":%q,"balance":100}],
 		"rewards":{"reserve":3,"payouts":[{"validator":"%x","address":%q}]}
 	}`, sender, proposer, payout)
+	oldGenesis := bytes.Replace(genesis, []byte(`"protocol_version":2,`), nil, 1)
 	if _, err := application.InitChain(ctx, &abci.RequestInitChain{
+		ChainId: "test-chain", InitialHeight: 3, AppStateBytes: oldGenesis,
+	}); err == nil {
+		t.Fatal("accepted genesis without protocol_version")
+	}
+	initialized, err := application.InitChain(ctx, &abci.RequestInitChain{
 		ChainId: "test-chain", InitialHeight: 3, AppStateBytes: genesis,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := application.FinalizeBlock(ctx, &abci.RequestFinalizeBlock{Height: 3}); err != nil {
-		t.Fatal(err)
+	const genesisHash = "aad745f3717b44b8824aa8aac51e070f700338223dac16fd58fb8a5e9a286574"
+	if got := fmt.Sprintf("%x", initialized.AppHash); got != genesisHash {
+		t.Fatalf("genesis AppHash = %s, want %s", got, genesisHash)
+	}
+	firstBlock, err := application.FinalizeBlock(ctx, &abci.RequestFinalizeBlock{Height: 3})
+	if err != nil || !bytes.Equal(firstBlock.AppHash, initialized.AppHash) {
+		t.Fatalf("first empty block: %v, %v", firstBlock, err)
 	}
 	if _, err := application.Commit(ctx, &abci.RequestCommit{}); err != nil {
 		t.Fatal(err)
@@ -80,7 +93,7 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	if len(success) != 1 || success[0].Type != "transfer" || !slices.Equal(success[0].Attributes, attributes) || len(rejected) != 0 {
 		t.Fatalf("unexpected execution events: success %v, rejected %v", success, rejected)
 	}
-	const expectedHash = "b277ec745397fdcbf121fe4b0f279f611a9086bcbf0d84964dbf87e47312802d"
+	const expectedHash = "61f721fa361a1612d5d7a807ef84f9e8a6893e8ade5a6e5ecaf35f21ddef3113"
 	if got := fmt.Sprintf("%x", finalized.AppHash); got != expectedHash {
 		t.Fatalf("AppHash after reward = %s, want %s", got, expectedHash)
 	}
@@ -129,7 +142,7 @@ func TestCommitPersistsOnlyFinalizedChanges(t *testing.T) {
 	checkBalance(t, reopened, payout, 4, ledger.Account{Balance: 1})
 	checkReserve(t, reopened, 2)
 	info, err := reopened.Info(ctx, &abci.RequestInfo{})
-	if err != nil || info.LastBlockHeight != 4 || !bytes.Equal(info.LastBlockAppHash, wantHash) {
+	if err != nil || info.AppVersion != 2 || info.LastBlockHeight != 4 || !bytes.Equal(info.LastBlockAppHash, wantHash) {
 		t.Fatalf("Info after restart: %v, %v", info, err)
 	}
 	after, err := reopened.CheckTx(ctx, &abci.RequestCheckTx{Tx: data})

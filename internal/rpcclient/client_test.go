@@ -2,7 +2,6 @@ package rpcclient
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
@@ -55,8 +55,9 @@ func rpcServer(t *testing.T, run func(rpctypes.RPCRequest) (any, *rpctypes.RPCEr
 
 func testTransaction(t *testing.T) []byte {
 	t.Helper()
-	tx := ledger.Transaction{Version: 1, ChainID: "test", Recipient: ledger.Address{1}, Amount: math.MaxInt64, Nonce: 2}
-	if err := tx.Sign(ed25519.NewKeyFromSeed(make([]byte, 32))); err != nil {
+	tx := ledger.Transaction{Version: ledger.TransactionVersion, ChainID: "test", Recipient: ledger.Address{1}, Amount: math.MaxInt64, Nonce: 2}
+	_, key := mldsa65.NewKeyFromSeed(new([mldsa65.SeedSize]byte))
+	if err := tx.Sign(key); err != nil {
 		t.Fatal(err)
 	}
 	data, err := tx.MarshalBinary()

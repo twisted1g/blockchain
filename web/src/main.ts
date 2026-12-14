@@ -6,10 +6,10 @@ import {
   digest,
   integer,
   publicAddress,
-  signTransfer,
 } from './crypto.ts'
 import {
   checkSupport,
+  signWalletTransfer,
   createWallet,
   loadPending,
   loadWallet,
@@ -234,7 +234,7 @@ async function walletPage(id: number, signal: AbortSignal): Promise<void> {
       'Мой кошелёк',
       'Ваши средства и переводы в локальной сети.',
     ) + '<div class="card loading">Открываем кошелёк…</div>'
-  await checkSupport()
+  checkSupport()
   wallet = await loadWallet()
   if (!current(id)) return
   if (!wallet) {
@@ -251,7 +251,7 @@ async function walletPage(id: number, signal: AbortSignal): Promise<void> {
     })
     return
   }
-  const owner = await publicAddress(wallet.publicKey)
+  const owner = publicAddress(wallet.publicKey)
   let status: Status
   let account: Account
   try {
@@ -388,18 +388,14 @@ async function walletPage(id: number, signal: AbortSignal): Promise<void> {
           const latest = await api.account(owner)
           if (latest.balance < value)
             throw new Error('Баланс изменился: недостаточно средств.')
-          const publicKey = new Uint8Array(
-            await crypto.subtle.exportKey('raw', wallet.publicKey),
-          )
-          const bytes = await signTransfer(
+          const bytes = await signWalletTransfer(
             {
               chainId: status.chain_id,
-              publicKey,
               recipient,
               amount: value,
               nonce: latest.nonce,
             },
-            wallet.privateKey,
+            wallet,
           )
           submitted = {
             chainId: status.chain_id,

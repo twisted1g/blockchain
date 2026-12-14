@@ -1,7 +1,7 @@
 package app
 
 import (
-	"crypto/sha256"
+	"crypto/sha3"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -32,9 +32,9 @@ func (rewards *rewardState) pay(proposer []byte, accounts, changes ledger.State)
 	return nil
 }
 
-func (rewards rewardState) hash(accounts [sha256.Size]byte) [sha256.Size]byte {
-	digest := sha256.New()
-	digest.Write([]byte("blockchain:rewards:v1\x00"))
+func (rewards rewardState) hash(accounts [32]byte) [32]byte {
+	digest := sha3.New256()
+	digest.Write([]byte("blockchain:rewards:v2\x00"))
 	digest.Write(accounts[:])
 	var reserve [8]byte
 	binary.BigEndian.PutUint64(reserve[:], uint64(rewards.reserve))
@@ -44,5 +44,5 @@ func (rewards rewardState) hash(accounts [sha256.Size]byte) [sha256.Size]byte {
 		digest.Write([]byte(validator))
 		digest.Write(address[:])
 	}
-	return [sha256.Size]byte(digest.Sum(nil))
+	return [32]byte(digest.Sum(nil))
 }

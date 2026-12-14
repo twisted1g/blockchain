@@ -1,4 +1,10 @@
+import { sha3_256 } from '@noble/hashes/sha3.js'
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
+
 export const MAX_INT64 = (1n << 63n) - 1n
+export const PUBLIC_KEY_SIZE = 1952
+export const SEED_SIZE = 32
+const addressDomain = new TextEncoder().encode('blockchain:address:v2\0')
 
 export function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
@@ -37,8 +43,12 @@ export async function digest(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
 }
 
-export async function publicAddress(publicKey: CryptoKey): Promise<string> {
-  return digest(new Uint8Array(await crypto.subtle.exportKey('raw', publicKey)))
+export function publicAddress(publicKey: Uint8Array): string {
+  return hex(sha3_256.create().update(addressDomain).update(publicKey).digest())
+}
+
+export function deriveKeys(seed: Uint8Array) {
+  return ml_dsa65.keygen(seed)
 }
 
 export interface Transfer {
@@ -54,11 +64,12 @@ export function signingBytes(tx: Transfer): Uint8Array<ArrayBuffer> {
   if (
     !chain.length ||
     chain.length > 65535 ||
-    new TextDecoder('utf-8', { fatal: true }).decode(chain) !== tx.chainId
+    new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(chain) !== tx.chainId
   ) {
     throw new Error('Некорректный идентификатор сети.')
   }
-  if (tx.publicKey.length !== 32) throw new Error('Некорректный открытый ключ.')
+  if (tx.publicKey.length !== PUBLIC_KEY_SIZE)
+    throw new Error('Некорректный открытый ключ.')
   if (
     tx.amount < 1n ||
     tx.amount > MAX_INT64 ||
@@ -67,26 +78,27 @@ export function signingBytes(tx: Transfer): Uint8Array<ArrayBuffer> {
   ) {
     throw new Error('Сумма или nonce выходят за допустимый диапазон.')
   }
-  const bytes = new Uint8Array(3 + chain.length + 32 + 32 + 16)
+  const keyOffset = 3 + chain.length
+  const recipientOffset = keyOffset + PUBLIC_KEY_SIZE
+  const bytes = new Uint8Array(recipientOffset + 32 + 16)
   const view = new DataView(bytes.buffer)
-  bytes[0] = 1
+  bytes[0] = 2
   view.setUint16(1, chain.length, false)
   bytes.set(chain, 3)
-  bytes.set(tx.publicKey, 3 + chain.length)
-  bytes.set(fromHex(address(tx.recipient)), 35 + chain.length)
+  bytes.set(tx.publicKey, keyOffset)
+  bytes.set(fromHex(address(tx.recipient)), recipientOffset)
   view.setBigInt64(bytes.length - 16, tx.amount, false)
   view.setBigInt64(bytes.length - 8, tx.nonce, false)
   return bytes
 }
 
-export async function signTransfer(
+export function signTransfer(
   tx: Transfer,
-  privateKey: CryptoKey,
-): Promise<Uint8Array<ArrayBuffer>> {
+  secretKey: Uint8Array,
+  extraEntropy?: false,
+): Uint8Array<ArrayBuffer> {
   const message = signingBytes(tx)
-  const signature = new Uint8Array(
-    await crypto.subtle.sign('Ed25519', privateKey, message),
-  )
+  const signature = ml_dsa65.sign(message, secretKey, { extraEntropy })
   const bytes = new Uint8Array(message.length + signature.length)
   bytes.set(message)
   bytes.set(signature, message.length)

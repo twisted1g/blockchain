@@ -1,11 +1,12 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/spf13/cobra"
 
 	"github.com/twisted1g/blockchain/internal/ledger"
@@ -15,17 +16,18 @@ func keygen() *cobra.Command {
 	var filename string
 	cmd := &cobra.Command{
 		Use:   "keygen --out FILE",
-		Short: "Create an Ed25519 key and print its public address",
+		Short: "Create an ML-DSA-65 key and print its public address",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, key, err := ed25519.GenerateKey(nil)
-			if err != nil {
+			var seed [mldsa65.SeedSize]byte
+			if _, err := rand.Read(seed[:]); err != nil {
 				return fmt.Errorf("generate key: %w", err)
 			}
-			if err := writeKey(filename, key); err != nil {
+			publicKey, _ := mldsa65.NewKeyFromSeed(&seed)
+			if err := writeKey(filename, ledger.EncodeWalletKey(seed)); err != nil {
 				return fmt.Errorf("save key: %w", err)
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), keyAddress(key))
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), keyAddress(publicKey))
 			return err
 		},
 	}
@@ -41,7 +43,7 @@ func address() *cobra.Command {
 		Short: "Print the public address of a saved key",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			key, err := readKey(filename)
+			key, _, err := readKey(filename)
 			if err != nil {
 				return err
 			}
@@ -54,12 +56,12 @@ func address() *cobra.Command {
 	return cmd
 }
 
-func writeKey(filename string, key ed25519.PrivateKey) error {
+func writeKey(filename string, data []byte) error {
 	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(key.Seed())
+	_, err = file.Write(data)
 	if err == nil {
 		err = file.Sync()
 	}
@@ -69,18 +71,14 @@ func writeKey(filename string, key ed25519.PrivateKey) error {
 	return nil
 }
 
-func readKey(filename string) (ed25519.PrivateKey, error) {
-	seed, err := os.ReadFile(filename)
+func readKey(filename string) (*mldsa65.PublicKey, *mldsa65.PrivateKey, error) {
+	data, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, fmt.Errorf("read private key: %w", err)
+		return nil, nil, fmt.Errorf("read private key: %w", err)
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, errors.New("invalid Ed25519 private key file")
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return ledger.DecodeWalletKey(data)
 }
 
-func keyAddress(key ed25519.PrivateKey) ledger.Address {
-	publicKey := key.Public().(ed25519.PublicKey)
-	return ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(publicKey))
+func keyAddress(key *mldsa65.PublicKey) ledger.Address {
+	return ledger.AddressFromPublicKey([mldsa65.PublicKeySize]byte(key.Bytes()))
 }

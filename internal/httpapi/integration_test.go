@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +14,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/rpcclient"
@@ -86,18 +87,24 @@ func TestTestnetAPI(t *testing.T) {
 	recordPath := "/wallet/.smoke/api-transfer.json"
 	var record smokeRecord
 	if mode == "send" {
-		seed, err := os.ReadFile("/wallet/sender.key")
-		if err != nil || len(seed) != ed25519.SeedSize {
+		keyData, err := os.ReadFile("/wallet/sender.key")
+		if err != nil {
 			t.Fatalf("sender key: %v", err)
 		}
-		key := ed25519.NewKeyFromSeed(seed)
-		record.Sender = ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(key.Public().(ed25519.PublicKey))).String()
-		seed, err = os.ReadFile("/wallet/.smoke/recipient.key")
-		if err != nil || len(seed) != ed25519.SeedSize {
+		publicKey, key, err := ledger.DecodeWalletKey(keyData)
+		if err != nil {
+			t.Fatalf("sender key: %v", err)
+		}
+		record.Sender = ledger.AddressFromPublicKey([mldsa65.PublicKeySize]byte(publicKey.Bytes())).String()
+		keyData, err = os.ReadFile("/wallet/.smoke/recipient.key")
+		if err != nil {
 			t.Fatalf("recipient key: %v", err)
 		}
-		recipientKey := ed25519.NewKeyFromSeed(seed)
-		recipient := ledger.AddressFromPublicKey([ed25519.PublicKeySize]byte(recipientKey.Public().(ed25519.PublicKey)))
+		recipientKey, _, err := ledger.DecodeWalletKey(keyData)
+		if err != nil {
+			t.Fatalf("recipient key: %v", err)
+		}
+		recipient := ledger.AddressFromPublicKey([mldsa65.PublicKeySize]byte(recipientKey.Bytes()))
 		record.Recipient = recipient.String()
 		var senderAccount, recipientAccount map[string]string
 		get("/api/v1/accounts/"+record.Sender, &senderAccount)

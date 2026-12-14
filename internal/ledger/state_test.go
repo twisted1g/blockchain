@@ -1,17 +1,18 @@
 package ledger
 
 import (
-	"crypto/ed25519"
 	"maps"
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 const testChain = "local-1"
 
 func TestExecuteBlockTransferAndReplay(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	_, key := readTransactionVector(t).keyPair(t)
 	sender := addressForKey(key)
 	recipient := Address(decodeHex(t, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
 	snapshot := State{sender: {Balance: 100}}
@@ -33,7 +34,7 @@ func TestExecuteBlockTransferAndReplay(t *testing.T) {
 	if !maps.Equal(snapshot, State{sender: {Balance: 100}}) {
 		t.Fatalf("input snapshot changed: %v", snapshot)
 	}
-	wantHash := [32]byte(decodeHex(t, "d02489be6334d5992de7d6de59a8d0eecc9dd64e875e266857f913acafbbfbe6"))
+	wantHash := [32]byte(decodeHex(t, "f4f151789b30f24deba333d968f7a50c99aebdacac5b86bf990839fa1ae66b65"))
 	if hash := snapshot.HashWithChanges(result.Changes); hash != wantHash || confirmed.Hash() != wantHash {
 		t.Fatalf("block hash = %x, confirmed state hash = %x, want %x", hash, confirmed.Hash(), wantHash)
 	}
@@ -47,8 +48,8 @@ func TestExecuteBlockTransferAndReplay(t *testing.T) {
 }
 
 func TestExecuteBlockUsesPriorTransfers(t *testing.T) {
-	firstKey := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
-	secondKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	_, firstKey := readTransactionVector(t).keyPair(t)
+	_, secondKey := mldsa65.NewKeyFromSeed(new([mldsa65.SeedSize]byte))
 	first, second, third := addressForKey(firstKey), addressForKey(secondKey), Address{3}
 	transactions := [][]byte{
 		signedTransfer(t, secondKey, testChain, third, 4, 0),
@@ -76,14 +77,14 @@ func TestExecuteBlockUsesPriorTransfers(t *testing.T) {
 }
 
 func TestExecuteBlockRejectedTransfers(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	_, key := readTransactionVector(t).keyPair(t)
 	sender, recipient := addressForKey(key), Address{1}
 	initial := State{sender: {Balance: 100}}
 	valid := signedTransfer(t, key, testChain, recipient, 10, 0)
 	badSignature := slices.Clone(valid)
 	badSignature[len(badSignature)-1] ^= 1
 	alteredAmount := slices.Clone(valid)
-	lastAmountByte := len(alteredAmount) - ed25519.SignatureSize - 8 - 1
+	lastAmountByte := len(alteredAmount) - mldsa65.SignatureSize - 8 - 1
 	alteredAmount[lastAmountByte] ^= 1
 	for _, test := range []struct {
 		name  string
@@ -92,6 +93,7 @@ func TestExecuteBlockRejectedTransfers(t *testing.T) {
 		code  Code
 	}{
 		{"malformed", initial, valid[:len(valid)-1], CodeInvalidFormat},
+		{"old version", initial, append([]byte{1}, valid[1:]...), CodeInvalidFormat},
 		{"wrong chain", initial, signedTransfer(t, key, "other", recipient, 10, 0), CodeWrongChain},
 		{"bad signature", initial, badSignature, CodeInvalidSignature},
 		{"altered amount", initial, alteredAmount, CodeInvalidSignature},
@@ -107,6 +109,9 @@ func TestExecuteBlockRejectedTransfers(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			before := maps.Clone(test.state)
+			if code := CheckTransfer(testChain, test.state, test.data); code != test.code {
+				t.Fatalf("CheckTransfer = %s, want %s", code, test.code)
+			}
 			result := ExecuteBlock(testChain, test.state, [][]byte{test.data})
 			if result.Transfers[0].Code != test.code || len(result.Changes) != 0 || test.state.HashWithChanges(result.Changes) != before.Hash() || !maps.Equal(test.state, before) {
 				t.Fatalf("execution = %+v, want code %d and unchanged state", result, test.code)
@@ -116,7 +121,7 @@ func TestExecuteBlockRejectedTransfers(t *testing.T) {
 }
 
 func TestExecuteBlockAllowsMaxInt64(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
+	_, key := readTransactionVector(t).keyPair(t)
 	sender, recipient := addressForKey(key), Address{1}
 	snapshot := State{sender: {Balance: 10, Nonce: math.MaxInt64 - 1}, recipient: {Balance: math.MaxInt64 - 10, Nonce: 7}}
 	transfer := signedTransfer(t, key, testChain, recipient, 10, math.MaxInt64-1)
@@ -127,11 +132,11 @@ func TestExecuteBlockAllowsMaxInt64(t *testing.T) {
 	}
 }
 
-func addressForKey(key ed25519.PrivateKey) Address {
-	return AddressFromPublicKey([ed25519.PublicKeySize]byte(key.Public().(ed25519.PublicKey)))
+func addressForKey(key *mldsa65.PrivateKey) Address {
+	return AddressFromPublicKey([mldsa65.PublicKeySize]byte(key.Public().(*mldsa65.PublicKey).Bytes()))
 }
 
-func signedTransfer(t *testing.T, key ed25519.PrivateKey, chainID string, recipient Address, amount, nonce int64) []byte {
+func signedTransfer(t *testing.T, key *mldsa65.PrivateKey, chainID string, recipient Address, amount, nonce int64) []byte {
 	t.Helper()
 	tx := Transaction{Version: TransactionVersion, ChainID: chainID, Recipient: recipient, Amount: amount, Nonce: nonce}
 	if err := tx.Sign(key); err != nil {
