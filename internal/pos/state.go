@@ -195,6 +195,17 @@ func (h *HeightState) Height() int64                                 { return h.
 func (h *HeightState) Validators() *ValidatorSet                     { return h.set }
 func (h *HeightState) Account(address ledger.Address) ledger.Account { return h.state.Account(address) }
 
+// CheckTransaction checks admission at the next height without rewards or mutation.
+func (h *HeightState) CheckTransaction(data []byte) ResultCode {
+	if len(data) == 0 {
+		return ResultCode(ledger.CodeInvalidFormat)
+	}
+	if data[0] == StakingVersion {
+		return h.state.clone().executeStake(data).Code
+	}
+	return ResultCode(ledger.CheckTransfer(h.state.chainID, h.state.accounts, data))
+}
+
 func (s *State) PrepareHeight() (*HeightState, error) {
 	if s == nil || s.height == math.MaxInt64 {
 		return nil, errors.New("cannot advance PoS height")

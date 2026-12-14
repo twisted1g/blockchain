@@ -442,8 +442,8 @@ func (e *ConsensusEngine) ReceiveBlock(block Block) (ConsensusOutput, error) {
 // An equivocator's earlier nil vote must not invalidate a later valid proof.
 func (e *ConsensusEngine) ReceiveCertificate(c Certificate) (ConsensusOutput, error) {
 	return e.update(func(out *ConsensusOutput) (bool, error) {
-		if c.Height != e.height.Height() || !e.allowedRound(c.Round) {
-			return false, errors.New("certificate outside height or round window")
+		if c.Height != e.height.Height() {
+			return false, errors.New("certificate outside current height")
 		}
 		if err := c.Verify(e.base.networkID, e.height.set); err != nil {
 			return false, err

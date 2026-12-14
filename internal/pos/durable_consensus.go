@@ -18,6 +18,111 @@ type DurableConsensus struct {
 	failed error
 }
 
+type ConsensusView struct {
+	State  *State
+	TipID  Hash
+	Height int64
+	Round  uint32
+	Step   ConsensusStep
+}
+
+func (d *DurableConsensus) View() (ConsensusView, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed != nil {
+		return ConsensusView{}, d.failed
+	}
+	if err := d.checkBase(); err != nil {
+		return ConsensusView{}, err
+	}
+	e := d.engine
+	if err := e.ready(); err != nil {
+		return ConsensusView{}, err
+	}
+	return ConsensusView{State: e.base, TipID: e.parent, Height: e.height.Height(), Round: e.round, Step: e.step}, nil
+}
+
+func (d *DurableConsensus) Position() (int64, uint32, ConsensusStep, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed != nil {
+		return 0, 0, 0, d.failed
+	}
+	if err := d.checkBase(); err != nil {
+		return 0, 0, 0, err
+	}
+	if err := d.engine.ready(); err != nil {
+		return 0, 0, 0, err
+	}
+	return d.engine.height.Height(), d.engine.round, d.engine.step, nil
+}
+
+// Gossip replays already durable local messages; it never creates a signature.
+func (d *DurableConsensus) Gossip() (ConsensusOutput, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed != nil {
+		return ConsensusOutput{}, d.failed
+	}
+	if err := d.checkBase(); err != nil {
+		return ConsensusOutput{}, err
+	}
+	e := d.engine
+	if err := e.ready(); err != nil {
+		return ConsensusOutput{}, err
+	}
+	out := ConsensusOutput{}
+	if _, ok := e.ownProposals[e.round]; ok {
+		out.Proposals = append(out.Proposals, e.envelope(e.round))
+	}
+	for _, step := range []uint8{Prevote, Precommit} {
+		if vote, ok := e.ownVotes[ownVoteSlot{e.round, step}]; ok {
+			out.Votes = append(out.Votes, vote)
+		}
+		if c, ok := e.messages(e.round).certificates[step]; ok {
+			out.Certificates = append(out.Certificates, *cloneCertificate(&c))
+		}
+	}
+	if e.validCertificate != nil && e.validRound != int64(e.round) {
+		out.Certificates = append(out.Certificates, *cloneCertificate(e.validCertificate))
+	}
+	if e.step == StepPropose && e.active {
+		author, _ := e.height.set.Proposer(e.base.NetworkID(), e.height.Height(), e.round)
+		_, signed := e.ownProposals[e.round]
+		out.NeedProposal = author == e.id && !signed
+	}
+	return out, nil
+}
+
+func (d *DurableConsensus) Cached(height int64, round uint32, id Hash) (ProposalEnvelope, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed != nil {
+		return ProposalEnvelope{}, d.failed
+	}
+	if err := d.checkBase(); err != nil {
+		return ProposalEnvelope{}, err
+	}
+	e := d.engine
+	if err := e.ready(); err != nil {
+		return ProposalEnvelope{}, err
+	}
+	if height != e.height.Height() {
+		return ProposalEnvelope{}, ErrNotFound
+	}
+	block, ok := e.blocks[id]
+	if !ok {
+		return ProposalEnvelope{}, ErrNotFound
+	}
+	copy := cloneBlock(block)
+	result := ProposalEnvelope{Block: &copy}
+	if p := e.matchingProposal(round, id); p != nil {
+		result.Proposal = p.Proposal
+		result.ValidRound = cloneCertificate(p.ValidRound)
+	}
+	return result, nil
+}
+
 func (d *DurableConsensus) checkBase() error {
 	state, parent, err := d.store.View()
 	if err != nil {

@@ -297,7 +297,7 @@ func TestCatchupAcceptsCertifiedDistantRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	node.Start(ctx)
-	if _, err := node.ReceiveCertificate(ctx, cert); err == nil {
+	if _, err := node.ReceiveVote(ctx, votes[0]); err == nil {
 		t.Fatal("unbounded future gossip bypassed its window")
 	}
 	out, err := node.Import(ctx, CommittedBlock{Block: block, Proposal: p, Certificate: cert})
