@@ -146,8 +146,11 @@ func writeRewards(ctx context.Context, tx *sql.Tx, previousHeight int64, rewards
 		_, err = tx.ExecContext(ctx, "INSERT INTO rewards (id, reserve, payouts) VALUES (1, ?, ?)", rewards.reserve, payouts)
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE rewards SET reserve = ? WHERE id = 1", rewards.reserve)
-	return err
+	updated, err := tx.ExecContext(ctx, "UPDATE rewards SET reserve = ? WHERE id = 1", rewards.reserve)
+	if err != nil {
+		return err
+	}
+	return requireUpdatedRow(updated, "missing rewards row in SQLite")
 }
 
 func writeBlock(ctx context.Context, tx *sql.Tx, chainID string, previousHeight int64, block *pendingBlock) error {
@@ -165,12 +168,16 @@ func writeBlock(ctx context.Context, tx *sql.Tx, chainID string, previousHeight 
 	if err != nil {
 		return err
 	}
+	return requireUpdatedRow(updated, "committed block changed in SQLite")
+}
+
+func requireUpdatedRow(updated sql.Result, message string) error {
 	count, err := updated.RowsAffected()
 	if err != nil {
 		return err
 	}
 	if count != 1 {
-		return errors.New("committed block changed in SQLite")
+		return errors.New(message)
 	}
 	return nil
 }

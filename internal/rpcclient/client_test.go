@@ -111,6 +111,26 @@ func TestRPCNotFoundClassification(t *testing.T) {
 	}
 }
 
+func TestEmptyTransactionBytesEncodeAsBase64(t *testing.T) {
+	client := rpcServer(t, func(req rpctypes.RPCRequest) (any, *rpctypes.RPCError) {
+		if req.Method != "tx" {
+			t.Errorf("unexpected method %s", req.Method)
+		}
+		return ctypes.ResultTx{Height: 7, TxResult: abci.ExecTxResult{Code: 1}}, nil
+	})
+	tx, err := client.Transaction(context.Background(), make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"bytes":""`) {
+		t.Fatalf("empty transaction bytes should be a base64 string: %s", data)
+	}
+}
+
 func TestRPCBroadcast(t *testing.T) {
 	data := testTransaction(t)
 	for _, test := range []struct {

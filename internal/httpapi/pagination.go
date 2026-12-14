@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/rpcclient"
 )
@@ -140,14 +141,14 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	}
 	var sent, received []rpcclient.Transaction
 	if !page.SenderDone {
-		sent, err = s.backend.Transfers(r.Context(), address, "sender", page.Height, page.Sender, limit+1)
+		sent, err = s.backend.Transfers(r.Context(), address, api.TransferSender, page.Height, page.Sender, limit+1)
 		if err != nil {
 			backendError(w, err)
 			return
 		}
 	}
 	if !page.RecipientDone {
-		received, err = s.backend.Transfers(r.Context(), address, "recipient", page.Height, page.Recipient, limit+1)
+		received, err = s.backend.Transfers(r.Context(), address, api.TransferRecipient, page.Height, page.Recipient, limit+1)
 		if err != nil {
 			backendError(w, err)
 			return
@@ -169,7 +170,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			tx = received[j]
 			j++
 		}
-		items = append(items, transactionResponse{Transaction: tx, Status: txStatus(tx.TxResult)})
+		items = append(items, transactionResponse{Transaction: tx, Status: tx.Status()})
 	}
 	page.Sender += i
 	page.Recipient += j
