@@ -1,4 +1,4 @@
-import { address, base64, digest, integer } from './crypto.ts'
+import { address, base64, digest, integer, MAX_INT64 } from './crypto.ts'
 
 export interface Status {
   chain_id: string
@@ -83,7 +83,7 @@ function signedInteger(value: unknown): bigint {
   if (!/^-?(0|[1-9][0-9]*)$/.test(raw))
     throw new Error('Некорректное число в ответе API.')
   const decoded = BigInt(raw)
-  if (decoded < -(1n << 63n) || decoded > (1n << 63n) - 1n)
+  if (decoded < -MAX_INT64 - 1n || decoded > MAX_INT64)
     throw new Error('Число в ответе API выходит за диапазон int64.')
   return decoded
 }
@@ -98,21 +98,23 @@ function result(value: unknown): TxResult {
   const status = text(raw.status)
   if (!['confirmed', 'failed', 'rejected', 'unknown'].includes(status))
     throw new Error('Неизвестный результат перевода.')
-  if (status !== 'unknown') {
-    const height = integer(text(raw.height))
-    const code = number(raw.code)
-    if (
+  const height = raw.height === undefined ? undefined : integer(text(raw.height))
+  const code = raw.code === undefined ? undefined : number(raw.code)
+  if (
+    status !== 'unknown' &&
+    (height === undefined ||
+      code === undefined ||
       (status === 'confirmed' && (height === 0n || code !== 0)) ||
       (status === 'failed' && (height === 0n || code === 0)) ||
-      (status === 'rejected' && (height !== 0n || code === 0))
-    )
-      throw new Error('Некорректный результат исполнения транзакции.')
+      (status === 'rejected' && (height !== 0n || code === 0)))
+  ) {
+    throw new Error('Некорректный результат исполнения транзакции.')
   }
   return {
     hash: address(text(raw.hash)),
     status: status as Outcome,
-    ...(raw.height !== undefined ? { height: integer(text(raw.height)) } : {}),
-    ...(raw.code !== undefined ? { code: number(raw.code) } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(code !== undefined ? { code } : {}),
     ...(raw.log !== undefined ? { log: text(raw.log) } : {}),
   }
 }
@@ -228,9 +230,13 @@ export class Api {
   }
 
   async transaction(hash: string, signal?: AbortSignal): Promise<Transaction> {
-    return transaction(
-      await this.request(`/transactions/${address(hash)}`, { signal }),
+    const expected = address(hash)
+    const tx = transaction(
+      await this.request(`/transactions/${expected}`, { signal }),
     )
+    if (tx.hash !== expected)
+      throw new Error('Хеш ответа не совпал с запрошенной транзакцией.')
+    return tx
   }
 
   async block(height: bigint, signal?: AbortSignal): Promise<Block> {

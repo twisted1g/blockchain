@@ -278,18 +278,23 @@ test('two tabs cannot replace the wallet or reserve competing transfers', async 
       wallet.savePending(initial, true),
       wallet.savePending({ ...initial, hash: 'b'.repeat(64) }, true),
     ])
+    const saved = (await wallet.loadPending('race', sender))!
+    await wallet.savePending({ ...saved, status: 'confirmed' })
+    await wallet.savePending(saved)
+    await wallet.savePending({ ...saved, status: 'rejected' })
     return {
       sender,
       secondSender,
       reserved: reserved.map((item) => item.status),
-      saved: (await wallet.loadPending('race', sender))?.hash,
+      saved: await wallet.loadPending('race', sender),
     }
   })
   expect(result.sender).toBe(result.secondSender)
   expect(result.reserved.filter((item) => item === 'fulfilled')).toHaveLength(1)
-  expect(result.saved).toBe(
+  expect(result.saved?.hash).toBe(
     result.reserved[0] === 'fulfilled' ? 'a'.repeat(64) : 'b'.repeat(64),
   )
+  expect(result.saved?.status).toBe('confirmed')
 })
 
 test('blocked storage never creates a replacement wallet', async ({ page }) => {
