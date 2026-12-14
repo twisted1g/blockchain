@@ -1,13 +1,16 @@
 package ledger
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha3"
 	"encoding/hex"
 	"errors"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
-type Address [sha256.Size]byte
+type Address [32]byte
+
+const addressDomain = "blockchain:address:v2\x00"
 
 var errAddress = errors.New("address must contain 64 hexadecimal digits")
 
@@ -26,6 +29,9 @@ func (address Address) String() string {
 	return hex.EncodeToString(address[:])
 }
 
-func AddressFromPublicKey(publicKey [ed25519.PublicKeySize]byte) Address {
-	return sha256.Sum256(publicKey[:])
+func AddressFromPublicKey(publicKey [mldsa65.PublicKeySize]byte) Address {
+	digest := sha3.New256()
+	digest.Write([]byte(addressDomain))
+	digest.Write(publicKey[:])
+	return Address(digest.Sum(nil))
 }

@@ -1,10 +1,12 @@
-import { publicAddress } from './crypto.ts'
+import { deriveKeys, hex, PUBLIC_KEY_SIZE, SEED_SIZE, signTransfer } from './crypto.ts'
+import type { Transfer } from './crypto.ts'
 import type { Outcome, TxResult } from './api.ts'
 
 export interface Wallet {
-  version: 1
-  privateKey: CryptoKey
-  publicKey: CryptoKey
+  publicKey: Uint8Array<ArrayBuffer>
+  wrappingKey: CryptoKey
+  iv: Uint8Array<ArrayBuffer>
+  encryptedSeed: ArrayBuffer
 }
 export interface Pending {
   chainId: string
@@ -22,7 +24,7 @@ async function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let request: IDBOpenDBRequest
     try {
-      request = indexedDB.open('blockchain-wallet', 1)
+      request = indexedDB.open('blockchain-wallet-v2', 1)
     } catch {
       reject(
         new Error(
@@ -64,7 +66,7 @@ async function read<T>(store: string, key: string): Promise<T | undefined> {
   }
 }
 
-export async function checkSupport(): Promise<void> {
+export function checkSupport(): void {
   if (
     !globalThis.isSecureContext ||
     !globalThis.crypto?.subtle ||
@@ -74,49 +76,32 @@ export async function checkSupport(): Promise<void> {
       'Для кошелька нужны HTTPS или localhost, Web Crypto и IndexedDB.',
     )
   }
-  try {
-    const pair = (await crypto.subtle.generateKey('Ed25519', false, [
-      'sign',
-      'verify',
-    ])) as CryptoKeyPair
-    await crypto.subtle.sign('Ed25519', pair.privateKey, new Uint8Array([1]))
-  } catch {
-    throw new Error(
-      'Браузер не поддерживает Ed25519. Обновите браузер или откройте кошелёк в современной версии Chrome, Edge или Firefox.',
-    )
-  }
+}
+
+async function decryptSeed(wallet: Wallet): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: wallet.iv, additionalData: wallet.publicKey },
+    wallet.wrappingKey,
+    wallet.encryptedSeed,
+  ))
 }
 
 export async function loadWallet(): Promise<Wallet | undefined> {
   const wallet = await read<Wallet>('wallet', 'current')
   if (!wallet) return undefined
   if (
-    wallet.version !== 1 ||
-    !wallet.privateKey ||
-    !wallet.publicKey ||
-    wallet.privateKey.extractable ||
-    wallet.privateKey.type !== 'private' ||
-    wallet.publicKey.type !== 'public' ||
-    wallet.privateKey.algorithm.name !== 'Ed25519'
+    wallet.publicKey?.length !== PUBLIC_KEY_SIZE ||
+    wallet.iv?.length !== 12 ||
+    wallet.encryptedSeed?.byteLength !== SEED_SIZE + 16 ||
+    wallet.wrappingKey?.type !== 'secret' ||
+    wallet.wrappingKey.extractable ||
+    wallet.wrappingKey.algorithm.name !== 'AES-GCM'
   ) {
     throw new Error('Не удалось проверить сохранённый ключ кошелька.')
   }
   try {
-    const challenge = crypto.getRandomValues(new Uint8Array(32))
-    const signature = await crypto.subtle.sign(
-      'Ed25519',
-      wallet.privateKey,
-      challenge,
-    )
-    if (
-      !(await crypto.subtle.verify(
-        'Ed25519',
-        wallet.publicKey,
-        signature,
-        challenge,
-      ))
-    )
-      throw new Error('Key mismatch')
+    const seed = await decryptSeed(wallet)
+    seed.fill(0)
   } catch {
     throw new Error(
       'Не удалось проверить сохранённую пару ключей. Данные кошелька не изменены.',
@@ -126,15 +111,22 @@ export async function loadWallet(): Promise<Wallet | undefined> {
 }
 
 export async function createWallet(): Promise<Wallet> {
-  await checkSupport()
-  const keys = (await crypto.subtle.generateKey('Ed25519', false, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  const wallet: Wallet = {
-    version: 1,
-    privateKey: keys.privateKey,
-    publicKey: keys.publicKey,
+  checkSupport()
+  const wrappingKey = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  )
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const seed = crypto.getRandomValues(new Uint8Array(SEED_SIZE))
+  let wallet: Wallet
+  try {
+    const { publicKey, secretKey } = deriveKeys(seed)
+    secretKey.fill(0)
+    const encryptedSeed = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: publicKey }, wrappingKey, seed,
+    )
+    wallet = { publicKey, wrappingKey, iv, encryptedSeed }
+  } finally {
+    seed.fill(0)
   }
   const db = await database()
   let duplicate = false
@@ -166,13 +158,28 @@ export async function createWallet(): Promise<Wallet> {
     db.close()
   }
   const saved = await loadWallet()
-  if (
-    !saved ||
-    (await publicAddress(saved.publicKey)) !==
-      (await publicAddress(wallet.publicKey))
-  )
+  if (!saved || hex(saved.publicKey) !== hex(wallet.publicKey))
     throw new Error('Не удалось проверить сохранение кошелька.')
   return saved
+}
+
+export async function signWalletTransfer(
+  tx: Omit<Transfer, 'publicKey'>,
+  wallet: Wallet,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const seed = await decryptSeed(wallet)
+  try {
+    const { publicKey, secretKey } = deriveKeys(seed)
+    try {
+      if (hex(publicKey) !== hex(wallet.publicKey))
+        throw new Error('Не удалось проверить сохранённую пару ключей.')
+      return signTransfer({ ...tx, publicKey }, secretKey)
+    } finally {
+      secretKey.fill(0)
+    }
+  } finally {
+    seed.fill(0)
+  }
 }
 
 export function loadPending(

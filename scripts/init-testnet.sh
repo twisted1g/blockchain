@@ -48,7 +48,7 @@ create_testnet() (
             '{$validator, $address}' >> "$payouts"
     done
     jq --arg address "$address" --slurpfile payouts "$payouts" \
-        '.app_state = {accounts: [{address: $address, balance: 100}], rewards: {reserve: 2, $payouts}}' \
+        '.chain_id = ("v2-" + .chain_id) | .app_state = {protocol_version: 2, accounts: [{address: $address, balance: 100}], rewards: {reserve: 2, $payouts}}' \
         "$genesis" > "$staging/genesis.json"
     for node do
         cp "$staging/genesis.json" "$staging/testnet/$node/config/genesis.json"
@@ -80,11 +80,16 @@ set -- node0 node1 node2 node3
 if [ ! -d "$bootstrap" ]; then
     address=$(funded_address)
     create_testnet "$address" "$@"
-elif [ -n "${BC_GENESIS_ADDRESS:-}" ]; then
-    address=$(funded_address)
-    jq -e --arg address "$address" '.app_state.accounts[0].address == $address' \
+else
+    jq -e '.app_state.protocol_version == 2' \
         "$bootstrap/node0/config/genesis.json" >/dev/null ||
-        fail "BC_GENESIS_ADDRESS differs from the existing testnet genesis"
+        fail "This testnet uses an older protocol. Start v2 with a new Compose project and fresh volumes."
+    if [ -n "${BC_GENESIS_ADDRESS:-}" ]; then
+        address=$(funded_address)
+        jq -e --arg address "$address" '.app_state.accounts[0].address == $address' \
+            "$bootstrap/node0/config/genesis.json" >/dev/null ||
+            fail "BC_GENESIS_ADDRESS differs from the existing testnet genesis"
+    fi
 fi
 
 for node do

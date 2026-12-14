@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -18,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/rpcclient"
@@ -122,8 +123,11 @@ func TestAccountPrecisionAndErrors(t *testing.T) {
 
 func signedBytes(t *testing.T) []byte {
 	t.Helper()
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	tx := ledger.Transaction{Version: 1, ChainID: "test", Recipient: ledger.Address{1}, Amount: math.MaxInt64, Nonce: 0}
+	_, key := mldsa65.NewKeyFromSeed(new([mldsa65.SeedSize]byte))
+	tx := ledger.Transaction{
+		Version: ledger.TransactionVersion, ChainID: strings.Repeat("a", math.MaxUint16),
+		Recipient: ledger.Address{1}, Amount: math.MaxInt64,
+	}
 	if err := tx.Sign(key); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +180,10 @@ func TestBroadcastValidation(t *testing.T) {
 		t.Fatal("invalid request reached node")
 		return rpcclient.TxResult{}, nil
 	}}, time.Second, nil)
-	for _, body := range []string{`null`, `{}`, `{"bytes":"!"}`, `{"bytes":"AQ=="}`, `{"bytes":"AQ==","key":"secret"}`, `{} {}`} {
+	legacy := signedBytes(t)
+	legacy[0] = 1
+	legacyBody := fmt.Sprintf(`{"bytes":%q}`, base64.StdEncoding.EncodeToString(legacy))
+	for _, body := range []string{`null`, `{}`, `{"bytes":"!"}`, `{"bytes":"AQ=="}`, `{"bytes":"AQ==","key":"secret"}`, `{} {}`, legacyBody} {
 		w := request(t, h, "POST", "/api/v1/transactions", body)
 		if w.Code != 400 {
 			t.Fatalf("%s: %d %s", body, w.Code, w.Body)

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { createHash, createPublicKey, verify } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
+import { transactionVector } from '../tests/transaction-vector.ts'
 
 const recipient = 'ab'.repeat(32)
 const blockHash = 'cd'.repeat(32)
@@ -10,50 +11,35 @@ test('real browser matches the Go signing vector', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: 'Создать кошелёк' }),
   ).toBeVisible()
-  const source = readFileSync(
-    new URL('../../internal/ledger/transaction_test.go', import.meta.url),
-    'utf8',
-  )
-  const read = (name: string) => {
-    const raw = new RegExp(
-      name + '\\s*=\\s*((?:"[0-9a-f]+"\\s*\\+?\\s*)+)',
-    ).exec(source)?.[1]
-    return [...(raw ?? '').matchAll(/"([0-9a-f]+)"/g)]
-      .map((part) => part[1])
-      .join('')
-  }
   const actual = await page.evaluate(
-    async ({ seed, message }) => {
+    async (vector) => {
       const modulePath = '/src/crypto.ts'
-      const cryptoModule = (await import(
-        modulePath
-      )) as typeof import('../src/crypto.ts')
-      const privateKey = await crypto.subtle.importKey(
-        'pkcs8',
-        cryptoModule.fromHex('302e020100300506032b657004220420' + seed),
-        'Ed25519',
-        false,
-        ['sign'],
-      )
-      const bytes = await cryptoModule.signTransfer(
+      const { deriveKeys, digest, fromHex, publicAddress, signTransfer } = (
+        await import(modulePath)
+      ) as typeof import('../src/crypto.ts')
+      const { publicKey, secretKey } = deriveKeys(fromHex(vector.seed))
+      const bytes = signTransfer(
         {
-          chainId: 'local-1',
-          publicKey: cryptoModule.fromHex(message.slice(20, 84)),
-          recipient:
-            '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
-          amount: 0x0102030405060708n,
-          nonce: 9n,
+          chainId: vector.chainId,
+          publicKey,
+          recipient: vector.recipient,
+          amount: BigInt(vector.amount),
+          nonce: BigInt(vector.nonce),
         },
-        privateKey,
+        secretKey,
+        false,
       )
-      return cryptoModule.hex(bytes)
+      return { hash: await digest(bytes), address: publicAddress(publicKey) }
     },
-    { seed: read('vectorSeed'), message: read('vectorMessage') },
+    transactionVector,
   )
-  expect(actual).toBe(read('vectorMessage') + read('vectorSignature'))
+  expect(actual).toEqual({
+    hash: transactionVector.transactionHash,
+    address: transactionVector.address,
+  })
 })
 
-test('wallet persists a non-extractable key, confirms before sending and recovers unknown results', async ({
+test('wallet persists an encrypted seed, confirms before sending and recovers unknown results', async ({
   page,
 }, testInfo) => {
   let posts = 0
@@ -86,19 +72,15 @@ test('wallet persists a non-extractable key, confirms before sending and recover
       posts++
       const bytes = Buffer.from(route.request().postDataJSON().bytes, 'base64')
       const chainLength = bytes.readUInt16BE(1)
-      expect(bytes[0]).toBe(1)
+      expect(bytes[0]).toBe(2)
       expect(bytes.subarray(3, 3 + chainLength).toString()).toBe('test-browser')
-      expect(bytes.readBigInt64BE(bytes.length - 80)).toBe(3n)
-      const publicKey = createPublicKey({
-        format: 'der',
-        type: 'spki',
-        key: Buffer.concat([
-          Buffer.from('302a300506032b6570032100', 'hex'),
-          bytes.subarray(3 + chainLength, 35 + chainLength),
-        ]),
-      })
+      const messageEnd = bytes.length - 3309
+      expect(bytes.readBigInt64BE(messageEnd - 16)).toBe(3n)
+      const keyStart = 3 + chainLength
+      const publicKey = bytes.subarray(keyStart, keyStart + 1952)
+      expect(messageEnd).toBe(keyStart + 1952 + 32 + 16)
       expect(
-        verify(null, bytes.subarray(0, -64), publicKey, bytes.subarray(-64)),
+        ml_dsa65.verify(bytes.subarray(messageEnd), bytes.subarray(0, messageEnd), publicKey),
       ).toBe(true)
       const hash = createHash('sha256').update(bytes).digest('hex')
       submitted = {
@@ -162,23 +144,27 @@ test('wallet persists a non-extractable key, confirms before sending and recover
   await page.reload()
   await expect(page.locator('#wallet-address')).toHaveText(owner)
   await expect(page.locator('#balance')).toContainText('9 007 199 254 740 993')
-  const extractable = await page.evaluate(
+  const storedKey = await page.evaluate(
     async () =>
-      new Promise<boolean>((resolve, reject) => {
-        const request = indexedDB.open('blockchain-wallet', 1)
+      new Promise<{ extractable: boolean; ciphertextLength: number; plainSeed: boolean }>((resolve, reject) => {
+        const request = indexedDB.open('blockchain-wallet-v2', 1)
         request.onerror = () => reject(request.error)
         request.onsuccess = () => {
           const db = request.result
           const tx = db.transaction('wallet', 'readonly')
           const get = tx.objectStore('wallet').get('current')
           tx.oncomplete = () => {
-            resolve(get.result.privateKey.extractable)
+            resolve({
+              extractable: get.result.wrappingKey.extractable,
+              ciphertextLength: get.result.encryptedSeed.byteLength,
+              plainSeed: 'seed' in get.result || 'privateKey' in get.result,
+            })
             db.close()
           }
         }
       }),
   )
-  expect(extractable).toBe(false)
+  expect(storedKey).toEqual({ extractable: false, ciphertextLength: 48, plainSeed: false })
   await page.getByLabel('Адрес получателя', { exact: true }).fill(recipient)
   await page.getByLabel('Сумма перевода').fill('3')
   await page.getByRole('button', { name: 'Продолжить' }).click()
@@ -226,13 +212,11 @@ test('unsupported crypto gives an actionable error while explorer stays availabl
   page,
 }) => {
   await page.addInitScript(() => {
-    crypto.subtle.generateKey = async () => {
-      throw new DOMException('unsupported', 'NotSupportedError')
-    }
+    Object.defineProperty(crypto, 'subtle', { value: undefined })
   })
   await page.goto('/#/wallet')
   await expect(
-    page.getByText('Браузер не поддерживает Ed25519.', { exact: false }),
+    page.getByText('Для кошелька нужны HTTPS или localhost, Web Crypto и IndexedDB.'),
   ).toBeVisible()
   await expect(
     page.getByRole('link', { name: 'Открыть обозреватель' }),
@@ -278,8 +262,8 @@ test('two tabs cannot replace the wallet or reserve competing transfers', async 
       wallet.createWallet(),
       wallet.createWallet(),
     ])
-    const sender = await codec.publicAddress(first.publicKey)
-    const secondSender = await codec.publicAddress(second.publicKey)
+    const sender = codec.publicAddress(first.publicKey)
+    const secondSender = codec.publicAddress(second.publicKey)
     const initial = {
       chainId: 'race',
       sender,

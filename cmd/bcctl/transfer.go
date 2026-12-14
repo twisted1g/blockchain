@@ -43,7 +43,7 @@ func (flags *transferFlags) run(cmd *cobra.Command, _ []string, ctx context.Cont
 	if err != nil {
 		return fmt.Errorf("recipient: %w", err)
 	}
-	key, err := readKey(flags.keyFile)
+	publicKey, key, err := readKey(flags.keyFile)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (flags *transferFlags) run(cmd *cobra.Command, _ []string, ctx context.Cont
 	if err != nil {
 		return fmt.Errorf("get chain ID: %w", err)
 	}
-	account, err := client.Balance(ctx, keyAddress(key))
+	account, err := client.Balance(ctx, keyAddress(publicKey))
 	if err != nil {
 		return fmt.Errorf("get sender nonce: %w", err)
 	}

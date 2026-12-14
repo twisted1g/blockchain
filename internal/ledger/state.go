@@ -2,11 +2,12 @@ package ledger
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha3"
 	"encoding/binary"
 	"math"
 	"slices"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 type Account struct {
@@ -89,8 +90,10 @@ func executeTransfer(chainID string, snapshot, changes State, data []byte) Trans
 	if tx.ChainID != chainID {
 		return TransferResult{Code: CodeWrongChain}
 	}
-	signed := data[:len(data)-ed25519.SignatureSize]
-	if !ed25519.Verify(tx.SenderKey[:], signed, tx.Signature[:]) {
+	signed := data[:len(data)-mldsa65.SignatureSize]
+	var publicKey mldsa65.PublicKey
+	publicKey.Unpack(&tx.SenderKey)
+	if !mldsa65.Verify(&publicKey, signed, nil, tx.Signature[:]) {
 		return TransferResult{Code: CodeInvalidSignature}
 	}
 	if tx.Amount <= 0 {
@@ -129,13 +132,13 @@ func (state State) AccountWithChanges(address Address, changes State) Account {
 	return state[address]
 }
 
-// Hash computes SHA-256 over fixed-width account records sorted by address.
-func (state State) Hash() [sha256.Size]byte {
+// Hash computes SHA3-256 over fixed-width account records sorted by address.
+func (state State) Hash() [32]byte {
 	return state.HashWithChanges(nil)
 }
 
 // HashWithChanges hashes the account state after overlaying changes.
-func (state State) HashWithChanges(changes State) [sha256.Size]byte {
+func (state State) HashWithChanges(changes State) [32]byte {
 	addresses := make([]Address, 0, len(state))
 	for address := range state {
 		addresses = append(addresses, address)
@@ -149,7 +152,7 @@ func (state State) HashWithChanges(changes State) [sha256.Size]byte {
 		return bytes.Compare(a[:], b[:])
 	})
 
-	digest := sha256.New()
+	digest := sha3.New256()
 	var values [16]byte
 	for _, address := range addresses {
 		account := state.AccountWithChanges(address, changes)
@@ -158,5 +161,5 @@ func (state State) HashWithChanges(changes State) [sha256.Size]byte {
 		digest.Write(address[:])
 		digest.Write(values[:])
 	}
-	return [sha256.Size]byte(digest.Sum(nil))
+	return [32]byte(digest.Sum(nil))
 }

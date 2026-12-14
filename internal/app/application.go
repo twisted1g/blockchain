@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ type chainState struct {
 	appHash  []byte
 }
 
-func (state chainState) hash(changes ledger.State) [sha256.Size]byte {
+func (state chainState) hash(changes ledger.State) [32]byte {
 	return state.rewards.hash(state.accounts.HashWithChanges(changes))
 }
 
@@ -84,6 +83,7 @@ func (app *Application) Info(context.Context, *abci.RequestInfo) (*abci.Response
 	defer app.mu.RUnlock()
 
 	return &abci.ResponseInfo{
+		AppVersion:       ledger.TransactionVersion,
 		LastBlockHeight:  app.committed.height,
 		LastBlockAppHash: slices.Clone(app.committed.appHash),
 	}, nil

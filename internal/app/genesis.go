@@ -44,11 +44,15 @@ func ValidateGenesis(data []byte, validators []types.GenesisValidator) error {
 
 func decodeGenesis(data []byte) (chainState, error) {
 	var genesis struct {
-		Accounts []genesisAccount `json:"accounts"`
-		Rewards  genesisRewards   `json:"rewards"`
+		ProtocolVersion uint8            `json:"protocol_version"`
+		Accounts        []genesisAccount `json:"accounts"`
+		Rewards         genesisRewards   `json:"rewards"`
 	}
 	if err := json.Unmarshal(data, &genesis); err != nil {
 		return chainState{}, err
+	}
+	if genesis.ProtocolVersion != ledger.TransactionVersion {
+		return chainState{}, fmt.Errorf("protocol_version must be %d; create a new genesis for this protocol", ledger.TransactionVersion)
 	}
 	rewards, err := genesis.Rewards.state()
 	if err != nil {

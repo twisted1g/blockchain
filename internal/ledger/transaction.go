@@ -1,17 +1,18 @@
 package ledger
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"math"
 	"unicode/utf8"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 const (
-	TransactionVersion = 1
+	TransactionVersion = 2
 	txHeaderSize       = 3 // version and uint16 chain ID length
-	txFieldsSize       = ed25519.PublicKeySize + len(Address{}) + 8 + 8
+	txFieldsSize       = mldsa65.PublicKeySize + len(Address{}) + 8 + 8
 )
 
 var ErrTransactionFormat = errors.New("invalid transaction format")
@@ -19,11 +20,11 @@ var ErrTransactionFormat = errors.New("invalid transaction format")
 type Transaction struct {
 	Version   uint8
 	ChainID   string
-	SenderKey [ed25519.PublicKeySize]byte
+	SenderKey [mldsa65.PublicKeySize]byte
 	Recipient Address
 	Amount    int64
 	Nonce     int64
-	Signature [ed25519.SignatureSize]byte
+	Signature [mldsa65.SignatureSize]byte
 }
 
 // SigningBytes encodes the fields covered by the signature in wire order.
@@ -32,7 +33,7 @@ func (tx Transaction) SigningBytes() ([]byte, error) {
 		return nil, ErrTransactionFormat
 	}
 
-	data := make([]byte, 0, txHeaderSize+len(tx.ChainID)+txFieldsSize+ed25519.SignatureSize)
+	data := make([]byte, 0, txHeaderSize+len(tx.ChainID)+txFieldsSize+mldsa65.SignatureSize)
 	data = append(data, tx.Version)
 	data = binary.BigEndian.AppendUint16(data, uint16(len(tx.ChainID)))
 	data = append(data, tx.ChainID...)
@@ -43,18 +44,20 @@ func (tx Transaction) SigningBytes() ([]byte, error) {
 	return data, nil
 }
 
-func (tx *Transaction) Sign(privateKey ed25519.PrivateKey) error {
-	if len(privateKey) != ed25519.PrivateKeySize {
-		return errors.New("invalid Ed25519 private key length")
+func (tx *Transaction) Sign(privateKey *mldsa65.PrivateKey) error {
+	if privateKey == nil {
+		return errors.New("missing ML-DSA-65 private key")
 	}
 
 	signed := *tx
-	copy(signed.SenderKey[:], privateKey.Public().(ed25519.PublicKey))
+	privateKey.Public().(*mldsa65.PublicKey).Pack(&signed.SenderKey)
 	data, err := signed.SigningBytes()
 	if err != nil {
 		return err
 	}
-	copy(signed.Signature[:], ed25519.Sign(privateKey, data))
+	if err := mldsa65.SignTo(privateKey, data, nil, true, signed.Signature[:]); err != nil {
+		return err
+	}
 	*tx = signed
 	return nil
 }
@@ -72,7 +75,7 @@ func DecodeTransaction(data []byte) (Transaction, error) {
 		return Transaction{}, ErrTransactionFormat
 	}
 	chainEnd := txHeaderSize + int(binary.BigEndian.Uint16(data[1:txHeaderSize]))
-	if len(data) != chainEnd+txFieldsSize+ed25519.SignatureSize {
+	if len(data) != chainEnd+txFieldsSize+mldsa65.SignatureSize {
 		return Transaction{}, ErrTransactionFormat
 	}
 	chainID := string(data[txHeaderSize:chainEnd])
@@ -82,8 +85,8 @@ func DecodeTransaction(data []byte) (Transaction, error) {
 
 	tx := Transaction{Version: data[0], ChainID: chainID}
 	fields := data[chainEnd:]
-	copy(tx.SenderKey[:], fields[:ed25519.PublicKeySize])
-	fields = fields[ed25519.PublicKeySize:]
+	copy(tx.SenderKey[:], fields[:mldsa65.PublicKeySize])
+	fields = fields[mldsa65.PublicKeySize:]
 	copy(tx.Recipient[:], fields[:len(tx.Recipient)])
 	fields = fields[len(tx.Recipient):]
 	tx.Amount = int64(binary.BigEndian.Uint64(fields[:8]))

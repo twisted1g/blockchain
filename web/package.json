@@ -18,5 +18,9 @@
     "@types/node": "26.6.12",
     "typescript": "7.0.2",
     "vite": "8.4.2"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.3.0",
+    "@noble/post-quantum": "0.7.0"
   }
 }

@@ -2,47 +2,83 @@ package ledger
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
-const (
-	vectorSeed    = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
-	vectorMessage = "0100076c6f63616c2d31d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" +
-		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f01020304050607080000000000000009"
-	vectorSignature = "ffbb6c70b9287b6b7af8b8aa919012a62c8feaa638759aba513a9f3fdb1dd9f9e9304aabf742ccc1b9c6adb097a3af90588298fe1bab16b6fca541ee92ee9508"
-)
+type transactionVector struct {
+	Seed            string
+	ChainID         string
+	Recipient       string
+	Amount          int64 `json:",string"`
+	Nonce           int64 `json:",string"`
+	Address         string
+	MessageHash     string
+	TransactionHash string
+}
 
-func TestTransactionV1Vector(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(decodeHex(t, vectorSeed))
-	recipient := Address(decodeHex(t, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
-	tx := Transaction{Version: TransactionVersion, ChainID: "local-1", Recipient: recipient, Amount: 0x0102030405060708, Nonce: 9}
-	if err := tx.Sign(key); err != nil {
+func readTransactionVector(t *testing.T) transactionVector {
+	t.Helper()
+	data, err := os.ReadFile("testdata/transaction-v2.json")
+	if err != nil {
 		t.Fatal(err)
 	}
+	var vector transactionVector
+	if err := json.Unmarshal(data, &vector); err != nil {
+		t.Fatal(err)
+	}
+	return vector
+}
+
+func (vector transactionVector) keyPair(t *testing.T) (*mldsa65.PublicKey, *mldsa65.PrivateKey) {
+	t.Helper()
+	seed := [mldsa65.SeedSize]byte(decodeHex(t, vector.Seed))
+	return mldsa65.NewKeyFromSeed(&seed)
+}
+
+func TestTransactionV2Vector(t *testing.T) {
+	vector := readTransactionVector(t)
+	publicKey, privateKey := vector.keyPair(t)
+	tx := Transaction{
+		Version: TransactionVersion, ChainID: vector.ChainID,
+		Recipient: Address(decodeHex(t, vector.Recipient)), Amount: vector.Amount, Nonce: vector.Nonce,
+	}
+	publicKey.Pack(&tx.SenderKey)
 	message, err := tx.SigningBytes()
-	if err != nil || !bytes.Equal(message, decodeHex(t, vectorMessage)) {
-		t.Fatalf("signing bytes = %x, error = %v", message, err)
+	if hash := sha256.Sum256(message); err != nil || hex.EncodeToString(hash[:]) != vector.MessageHash {
+		t.Fatalf("signing bytes hash = %x, error = %v", hash, err)
+	}
+	// Use deterministic signing for the shared Go and browser vector.
+	if err := mldsa65.SignTo(privateKey, message, nil, false, tx.Signature[:]); err != nil {
+		t.Fatal(err)
 	}
 	encoded, err := tx.MarshalBinary()
-	want := decodeHex(t, vectorMessage+vectorSignature)
-	if err != nil || !bytes.Equal(encoded, want) {
-		t.Fatalf("encoded = %x, error = %v", encoded, err)
+	if hash := sha256.Sum256(encoded); err != nil || hex.EncodeToString(hash[:]) != vector.TransactionHash {
+		t.Fatalf("transaction hash = %x, error = %v", hash, err)
 	}
-	decoded, err := DecodeTransaction(want)
+	decoded, err := DecodeTransaction(encoded)
 	if err != nil || decoded != tx {
-		t.Fatalf("decoded = %+v, error = %v", decoded, err)
+		t.Fatalf("transaction did not round-trip: %v", err)
 	}
 	address := AddressFromPublicKey(decoded.SenderKey)
-	if want := Address(decodeHex(t, "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9")); address != want {
-		t.Fatalf("sender address = %x, want %x", address, want)
+	if address.String() != vector.Address {
+		t.Fatalf("sender address = %s, want %s", address, vector.Address)
+	}
+	if code := CheckTransfer(tx.ChainID, State{address: {Balance: tx.Amount, Nonce: tx.Nonce}}, encoded); code != CodeOK {
+		t.Fatalf("shared transfer rejected: %s", code)
 	}
 }
 
 func TestDecodeRejectsInvalidEncoding(t *testing.T) {
-	valid := decodeHex(t, vectorMessage+vectorSignature)
+	vector := readTransactionVector(t)
+	_, key := vector.keyPair(t)
+	valid := signedTransfer(t, key, testChain, Address{1}, 1, 0)
 	for _, test := range []struct {
 		name string
 		data []byte
@@ -50,16 +86,29 @@ func TestDecodeRejectsInvalidEncoding(t *testing.T) {
 		{"truncated header", valid[:2]},
 		{"truncated signature", valid[:len(valid)-1]},
 		{"trailing byte", append(bytes.Clone(valid), 0)},
-		{"unknown version", append([]byte{2}, valid[1:]...)},
-		{"length exceeds data", append([]byte{1, 0xff, 0xff}, valid[3:]...)},
-		{"empty chain ID", append([]byte{1, 0, 0}, valid[10:]...)},
-		{"invalid UTF-8", append([]byte{1, 0, 7, 0xff}, valid[4:]...)},
+		{"old version", append([]byte{1}, valid[1:]...)},
+		{"unknown version", append([]byte{3}, valid[1:]...)},
+		{"length exceeds data", append([]byte{TransactionVersion, 0xff, 0xff}, valid[3:]...)},
+		{"empty chain ID", append([]byte{TransactionVersion, 0, 0}, valid[3+len(testChain):]...)},
+		{"invalid UTF-8", append([]byte{TransactionVersion, 0, byte(len(testChain)), 0xff}, valid[4:]...)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := DecodeTransaction(test.data); !errors.Is(err, ErrTransactionFormat) {
 				t.Fatalf("error = %v, want %v", err, ErrTransactionFormat)
 			}
 		})
+	}
+}
+
+func TestWalletKeyRejectsUntaggedSeed(t *testing.T) {
+	seed := [mldsa65.SeedSize]byte{1}
+	if _, _, err := DecodeWalletKey(seed[:]); err == nil {
+		t.Fatal("accepted a legacy, untagged seed")
+	}
+	publicKey, privateKey, err := DecodeWalletKey(EncodeWalletKey(seed))
+	wantPublic, wantPrivate := mldsa65.NewKeyFromSeed(&seed)
+	if err != nil || !wantPublic.Equal(publicKey) || !wantPrivate.Equal(privateKey) {
+		t.Fatalf("ML-DSA-65 key did not round-trip: %v", err)
 	}
 }
 
