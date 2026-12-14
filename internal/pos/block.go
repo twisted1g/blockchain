@@ -86,16 +86,26 @@ func (b Block) checkTransactions() error {
 	if len(b.Transactions) > MaxBlockTransactions || uint32(len(b.Transactions)) != b.Header.TxCount {
 		return ErrBlockFormat
 	}
-	size := HeaderSize + mldsa65.SignatureSize
-	for _, tx := range b.Transactions {
-		if len(tx) == 0 || len(tx) > MaxBlockBytes-size-4 {
-			return ErrBlockFormat
-		}
-		size += 4 + len(tx)
+	if err := checkTransactionList(b.Transactions); err != nil {
+		return err
 	}
 	root, err := TransactionRoot(b.Transactions)
 	if err != nil || root != b.Header.TxRoot {
 		return errors.New("block transaction root mismatch")
+	}
+	return nil
+}
+
+func checkTransactionList(transactions [][]byte) error {
+	if len(transactions) > MaxBlockTransactions {
+		return ErrBlockFormat
+	}
+	size := HeaderSize + mldsa65.SignatureSize
+	for _, tx := range transactions {
+		if len(tx) == 0 || len(tx) > MaxBlockBytes-size-4 {
+			return ErrBlockFormat
+		}
+		size += 4 + len(tx)
 	}
 	return nil
 }

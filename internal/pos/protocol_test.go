@@ -522,6 +522,8 @@ func FuzzProtocolDecoders(f *testing.F) {
 	for _, value := range []interface{ MarshalBinary() ([]byte, error) }{
 		header, Block{Header: header}, Vote{Height: 1, Step: Prevote},
 		Proposal{Height: 1, ValidRound: -1}, Certificate{Height: 1, Step: Precommit, Entries: []CertificateEntry{{}}},
+		StakeTransaction{ChainID: "test", Kind: Bond, Amount: 100},
+		StakeTransaction{ChainID: "test", Kind: Unbond, Amount: 100},
 	} {
 		encoded, err := value.MarshalBinary()
 		if err != nil {
@@ -559,6 +561,12 @@ func FuzzProtocolDecoders(f *testing.F) {
 			out, err := v.MarshalBinary()
 			if err != nil || !bytes.Equal(out, data) {
 				t.Fatal("certificate encoding changed")
+			}
+		}
+		if v, err := ParseStakeTransaction(data); err == nil {
+			out, err := v.MarshalBinary()
+			if err != nil || !bytes.Equal(out, data) {
+				t.Fatal("staking encoding changed")
 			}
 		}
 	})

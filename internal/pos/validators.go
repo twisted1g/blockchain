@@ -28,13 +28,17 @@ func IDFromPublicKey(key PublicKey) ValidatorID {
 
 // NetworkID binds messages to the canonical chain ID and initial application state.
 func NetworkID(chainID string, initialAppHash Hash) (Hash, error) {
-	if len(chainID) == 0 || len(chainID) > 50 || !utf8.ValidString(chainID) {
+	if !validPoSChainID(chainID) {
 		return Hash{}, errors.New("invalid PoS chain ID")
 	}
 	data := binary.BigEndian.AppendUint16(domain("genesis"), uint16(len(chainID)))
 	data = append(data, chainID...)
 	data = append(data, initialAppHash[:]...)
 	return sha3.Sum256(data), nil
+}
+
+func validPoSChainID(chain string) bool {
+	return len(chain) > 0 && len(chain) <= 50 && utf8.ValidString(chain)
 }
 
 type Validator struct {
