@@ -191,7 +191,7 @@ func (n *Node) rpcHandler() http.Handler {
 		id, _ := h.ID()
 		transactions := make([]TransactionResponse, len(record.Results))
 		for i, result := range record.Results {
-			transactions[i] = transactionResponse(pos.TransactionRecord{TransactionPosition: pos.TransactionPosition{Height: height, Index: uint32(i)}, Hash: pos.TransactionHash(record.Block.Transactions[i]), Result: result}, false)
+			transactions[i] = transactionResponse(pos.TransactionRecord{TransactionPosition: pos.TransactionPosition{Height: height, Index: uint32(i)}, Hash: pos.TransactionHash(record.Block.Transactions[i]), Bytes: record.Block.Transactions[i], Result: result}, true)
 		}
 		writeJSON(w, 200, struct {
 			Height       int64                 `json:"height,string"`
@@ -229,6 +229,31 @@ func (n *Node) rpcHandler() http.Handler {
 		header, _ := record.Block.Header.MarshalBinary()
 		data, _ := proof.MarshalBinary()
 		writeJSON(w, 200, ProofResponse{Header: header, Proof: data, Transaction: record.Block.Transactions[index]})
+	})
+	mux.HandleFunc("GET /accounts/{address}/transfers", func(w http.ResponseWriter, r *http.Request) {
+		address, err := ledger.ParseAddress(r.PathValue("address"))
+		if err != nil {
+			rpcError(w, 400, err)
+			return
+		}
+		query := r.URL.Query()
+		snapshot, e1 := strconv.ParseInt(query.Get("snapshot"), 10, 64)
+		offset, e2 := strconv.Atoi(query.Get("offset"))
+		limit, e3 := strconv.Atoi(query.Get("limit"))
+		if e1 != nil || e2 != nil || e3 != nil {
+			rpcError(w, 400, errors.New("invalid transfer range"))
+			return
+		}
+		items, err := n.store.Transfers(r.Context(), address, query.Get("direction"), snapshot, offset, limit)
+		if err != nil {
+			rpcError(w, 400, err)
+			return
+		}
+		result := make([]TransactionResponse, len(items))
+		for i, item := range items {
+			result[i] = transactionResponse(item, true)
+		}
+		writeJSON(w, 200, result)
 	})
 	mux.HandleFunc("GET /accounts/{address}/transactions", func(w http.ResponseWriter, r *http.Request) {
 		address, err := ledger.ParseAddress(r.PathValue("address"))

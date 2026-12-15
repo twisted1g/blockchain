@@ -226,3 +226,17 @@ func (s *ChainStore) Proof(ctx context.Context, height int64, index uint32) (Tra
 	}
 	return BuildTransactionProof(block.Block.Transactions, index)
 }
+
+// Transfers exposes the two indexed streams used by the wallet's stable
+// snapshot pagination. Direction is selected from constants, never raw SQL.
+func (s *ChainStore) Transfers(ctx context.Context, address ledger.Address, direction string, snapshot int64, offset, limit int) ([]TransactionRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	if (direction != "sender" && direction != "recipient") || snapshot < 1 || snapshot > s.state.Height() || offset < 0 || limit < 1 || limit > 101 {
+		return nil, errors.New("invalid transfer range")
+	}
+	return readTransactions(contextReader{s.db, ctx}, "WHERE code=0 AND "+direction+"=? AND height<=? ORDER BY height DESC,tx_index DESC LIMIT ? OFFSET ?", address[:], snapshot, limit, offset)
+}
