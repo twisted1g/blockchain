@@ -62,7 +62,7 @@ go run ./cmd/bcapi --listen 127.0.0.1:8080 --backend pos --rpc http://127.0.0.1:
 
 `POST /api/v1/transactions`, `Content-Type: application/json`
 
-Тело — объект `{"bytes":"BASE64_SIGNED_TRANSACTION"}`. Оно содержит одно поле и ограничено 128 КиБ. Сервер принимает двоичный формат v2 и передаёт исходные байты узлу. Подпись ML-DSA-65, chain ID, баланс и nonce проверяет приложение блокчейна.
+Тело — объект `{"bytes":"BASE64_SIGNED_TRANSACTION"}`. Оно содержит одно поле и ограничено 128 КиБ. Сервер принимает переводы v2 и операции стейкинга v3 для backend PoS, передавая исходные байты узлу. Подпись ML-DSA-65, chain ID, баланс и nonce проверяет приложение блокчейна. Backend CometBFT возвращает `400 unsupported_transaction` для стейкинга.
 
 ```sh
 curl -X POST http://127.0.0.1:8080/api/v1/transactions \
@@ -96,6 +96,34 @@ curl -X POST http://127.0.0.1:8080/api/v1/transactions \
 `GET /api/v1/transactions/{hash}`
 
 Ответ `200` содержит `hash`, `height`, `code`, `log`, `status`, `index` и `bytes`. Для распознанного формата v2 ответ также содержит `sender`, `recipient`, `amount` и `nonce`. `index` — позиция транзакции в блоке, начиная с нуля. `bytes` — исходные байты в base64. Статус найденной транзакции — `confirmed` или `failed`.
+
+Для распознанного стейкинга v3 возвращаются `kind` (`bond` или `unbond`),
+`validator_id` (40 hex-символов), `sender` (кошелёк владельца), `amount` и `nonce`.
+Эти поля также присутствуют у транзакций в ответе блока. Подтверждение операции
+означает включение в блок h; изменение веса и выплата вывода происходят на h+2.
+
+## Стейкинг
+
+`GET /api/v1/staking` возвращает согласованный снимок реестра PoS:
+
+| Поле | Значение |
+| --- | --- |
+| `chain_id`, `network_id` | Идентификаторы цепочки и genesis; `network_id` — 64 hex-символа |
+| `height` | Высота подтверждённого снимка, десятичная строка |
+| `effective_height` | Высота следующего блока, десятичная строка |
+| `minimum_stake`, `activation_delay` | Минимальный вход и задержка в блоках, десятичные строки |
+| `validators` | Реестр, включая вышедших валидаторов с закреплёнными владельцами |
+
+Запись валидатора содержит `id` (40 hex), `public_key` (3904 hex), `owner` (64 hex),
+`active_stake`, `voting_power`, `pending_amount`, `activation_height` (десятичные
+строки), `pending_kind` (число: 0 — нет операции, 1 — bond, 2 — unbond).
+`voting_power` относится к `effective_height`, активный стейк — к `height`.
+Backend CometBFT возвращает `501 staking_unavailable`.
+
+Ключи API не получает. Для bond клиент локально подписывает доказательство
+владения ключом голосования и тело операции ключом кошелька. Unbond требует
+только ключ кошелька. Стейкинг разделяет nonce с переводами; формат v3 и коды
+9–16 описаны в [POS.md](POS.md#результаты-исполнения-стейкинга).
 
 Неизвестный хеш возвращает `404`. Отклонённые на этапе приёма транзакции в историю блоков не попадают. Сбой RPC и отключённая индексация возвращают `503`.
 
@@ -148,12 +176,13 @@ curl -X POST http://127.0.0.1:8080/api/v1/transactions \
 
 | HTTP | Коды |
 | --- | --- |
-| 400 | `invalid_address`, `invalid_hash`, `invalid_height`, `invalid_pagination`, `invalid_cursor`, `invalid_json`, `invalid_bytes`, `invalid_transaction` |
+| 400 | `invalid_address`, `invalid_hash`, `invalid_height`, `invalid_pagination`, `invalid_cursor`, `invalid_json`, `invalid_bytes`, `invalid_transaction`, `unsupported_transaction` |
 | 403 | `origin_not_allowed` |
 | 404 | `not_found` |
 | 405 | `method_not_allowed` |
 | 413 | `body_too_large` |
 | 415 | `unsupported_media_type` |
+| 501 | `staking_unavailable` |
 | 503 | `upstream_unavailable`, `index_not_ready`, `node_not_ready` |
 | 504 | `upstream_timeout` |
 
