@@ -8,3 +8,4 @@
 !scripts/
 !scripts/init-testnet.sh
 !scripts/check-testnet.sh
+!scripts/init-pos-testnet.sh

@@ -213,7 +213,7 @@ func (n *Node) status() (Status, error) {
 	height, round, step := view.Height, view.Round, view.Step
 	hash := state.Hash()
 	networkID := state.NetworkID()
-	return Status{Version: 1, ChainID: state.ChainID(), NetworkID: hex.EncodeToString(networkID[:]), PeerID: n.transport.host.ID().String(), Addresses: n.Addresses(), Height: state.Height(), AppHash: hex.EncodeToString(hash[:]), TipID: hex.EncodeToString(tip[:]), ConsensusHeight: height, Round: round, Step: step, Peers: len(n.transport.peers()), CatchingUp: n.catchingUp.Load()}, nil
+	return Status{Version: 1, ChainID: state.ChainID(), NetworkID: hex.EncodeToString(networkID[:]), PeerID: n.transport.host.ID().String(), Addresses: n.Addresses(), Height: state.Height(), Reserve: state.Reserve(), Supply: state.Supply(), AppHash: hex.EncodeToString(hash[:]), TipID: hex.EncodeToString(tip[:]), ConsensusHeight: height, Round: round, Step: step, Peers: len(n.transport.peers()), CatchingUp: n.catchingUp.Load()}, nil
 }
 
 func (n *Node) enqueue(ctx context.Context, e event) (eventResult, error) {

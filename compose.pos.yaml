@@ -1,0 +1,75 @@
+name: blockchain-pos
+
+x-image: &image ${COMPOSE_PROJECT_NAME:-blockchain-pos}-node:local
+x-node: &node
+  image: *image
+  pull_policy: never
+  entrypoint: [bcposnode]
+  command: [start, --home, /node/home]
+  depends_on:
+    init:
+      condition: service_completed_successfully
+  healthcheck:
+    test: [CMD, wget, -q, -T, "2", -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+    interval: 2s
+    timeout: 3s
+    retries: 60
+
+services:
+  init:
+    image: *image
+    build: .
+    entrypoint: [sh, /usr/local/bin/init-pos-testnet.sh]
+    command: []
+    volumes:
+      - bootstrap:/bootstrap
+      - node0:/nodes/node0
+      - node1:/nodes/node1
+      - node2:/nodes/node2
+      - node3:/nodes/node3
+  node0:
+    <<: *node
+    volumes: [node0:/node]
+    ports: ["127.0.0.1:${BC_POS_RPC_PORT_0-8081}:8080"]
+  node1:
+    <<: *node
+    volumes: [node1:/node]
+    ports: ["127.0.0.1:${BC_POS_RPC_PORT_1-8082}:8080"]
+  node2:
+    <<: *node
+    volumes: [node2:/node]
+    ports: ["127.0.0.1:${BC_POS_RPC_PORT_2-8083}:8080"]
+  node3:
+    <<: *node
+    volumes: [node3:/node]
+    ports: ["127.0.0.1:${BC_POS_RPC_PORT_3-8084}:8080"]
+  cli:
+    image: *image
+    pull_policy: never
+    profiles: [tools]
+    entrypoint: [bcposctl, --rpc, "http://node0:8080", --timeout, 45s]
+    command: [status]
+    volumes: [node0:/owner:ro, wallet:/wallet]
+  check:
+    image: *image
+    pull_policy: never
+    profiles: [tools]
+    entrypoint: [/usr/local/bin/pos-smoke.test, -test.run=^TestDockerPoSTestnet$, -test.v, -test.timeout=120s]
+    command: []
+    environment:
+      BC_POS_SMOKE_PHASE: ${BC_POS_SMOKE_PHASE:-verify}
+    volumes:
+      - bootstrap:/bootstrap:ro
+      - node0:/nodes/node0:ro
+      - node1:/nodes/node1:ro
+      - node2:/nodes/node2:ro
+      - node3:/nodes/node3:ro
+      - wallet:/wallet
+
+volumes:
+  bootstrap:
+  wallet:
+  node0:
+  node1:
+  node2:
+  node3:

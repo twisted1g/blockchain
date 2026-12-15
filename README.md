@@ -4,6 +4,8 @@
 
 Собственный BFT/PoS-движок запускается отдельно через `bcposnode` и `bcposctl`.
 [Запуск, переводы, стейкинг и подключение нового узла](POS-NODE.md).
+Отдельный Docker-запуск: `docker compose -f compose.pos.yaml up --build --wait`.
+Автоматическая приёмка PoS: `./scripts/smoke-pos.ps1` из PowerShell.
 
 ## Запуск
 

@@ -9,6 +9,8 @@ type Status struct {
 	PeerID          string            `json:"peer_id"`
 	Addresses       []string          `json:"addresses"`
 	Height          int64             `json:"height,string"`
+	Reserve         int64             `json:"reserve,string"`
+	Supply          int64             `json:"supply,string"`
 	AppHash         string            `json:"app_hash"`
 	TipID           string            `json:"tip_id"`
 	ConsensusHeight int64             `json:"consensus_height,string"`
