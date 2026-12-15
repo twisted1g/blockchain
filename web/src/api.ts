@@ -1,4 +1,25 @@
 import { address, base64, digest, integer, MAX_INT64 } from './crypto.ts'
+import { validatorId, validatorPublic } from './staking-crypto.ts'
+
+export interface StakeValidator {
+  id: string
+  public_key: string
+  owner: string
+  active_stake: bigint
+  voting_power: bigint
+  pending_kind: number
+  pending_amount: bigint
+  activation_height: bigint
+}
+export interface StakingState {
+  chain_id: string
+  network_id: string
+  height: bigint
+  effective_height: bigint
+  minimum_stake: bigint
+  activation_delay: bigint
+  validators: StakeValidator[]
+}
 
 export interface Status {
   chain_id: string
@@ -21,6 +42,8 @@ export interface TxResult {
   log?: string
 }
 export interface Transaction extends TxResult {
+  kind?: 'bond' | 'unbond'
+  validator_id?: string
   height: bigint
   code: number
   index: number
@@ -125,8 +148,11 @@ function transaction(value: unknown): Transaction {
     ...raw,
     status: raw.status ?? (raw.code === 0 ? 'confirmed' : 'failed'),
   })
+  if (raw.kind !== undefined && raw.kind !== 'bond' && raw.kind !== 'unbond') throw new Error('Неизвестный тип стейкинга.')
+  if (raw.kind !== undefined && !/^[0-9a-f]{40}$/.test(text(raw.validator_id))) throw new Error('Некорректный идентификатор валидатора.')
   return {
     ...decoded,
+    ...(raw.kind !== undefined ? { kind: raw.kind as 'bond' | 'unbond', validator_id: text(raw.validator_id) } : {}),
     height: integer(text(raw.height)),
     code: number(raw.code),
     index: number(raw.index),
@@ -227,6 +253,23 @@ export class Api {
       nonce: integer(text(raw.nonce)),
       height: integer(text(raw.height)),
     }
+  }
+
+  async staking(signal?: AbortSignal): Promise<StakingState> {
+    const raw = object(await this.request('/staking', { signal }))
+    if (!Array.isArray(raw.validators)) throw new Error('Некорректный реестр валидаторов.')
+    const validators = raw.validators.map((value): StakeValidator => {
+      const v = object(value)
+      const key = validatorPublic(text(v.public_key))
+      const id = text(v.id)
+      const pending = number(v.pending_kind)
+      if (id !== validatorId(key) || pending > 2) throw new Error('Некорректная запись валидатора.')
+      return { id, public_key: key, owner: address(text(v.owner)), active_stake: integer(text(v.active_stake)), voting_power: integer(text(v.voting_power)), pending_kind: pending, pending_amount: integer(text(v.pending_amount)), activation_height: integer(text(v.activation_height)) }
+    })
+    if (new Set(validators.map((v) => v.id)).size !== validators.length) throw new Error('Повтор валидатора в реестре.')
+    const state = { chain_id: text(raw.chain_id), network_id: address(text(raw.network_id)), height: integer(text(raw.height)), effective_height: integer(text(raw.effective_height), 1n), minimum_stake: integer(text(raw.minimum_stake), 1n), activation_delay: integer(text(raw.activation_delay), 1n), validators }
+    if (state.effective_height !== state.height + 1n) throw new Error('Некорректная высота стейкинга.')
+    return state
   }
 
   async transaction(hash: string, signal?: AbortSignal): Promise<Transaction> {

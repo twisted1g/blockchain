@@ -1,6 +1,8 @@
 import { deriveKeys, hex, PUBLIC_KEY_SIZE, SEED_SIZE, signTransfer } from './crypto.ts'
 import type { Transfer } from './crypto.ts'
 import type { Outcome, TxResult } from './api.ts'
+import { signStake } from './staking-crypto.ts'
+import type { Stake, StakeKind } from './staking-crypto.ts'
 
 export interface Wallet {
   publicKey: Uint8Array<ArrayBuffer>
@@ -9,6 +11,9 @@ export interface Wallet {
   encryptedSeed: ArrayBuffer
 }
 export interface Pending {
+  kind?: StakeKind
+  validatorPublicKey?: string
+  networkId?: string
   chainId: string
   sender: string
   recipient: string
@@ -200,6 +205,17 @@ export async function signWalletTransfer(
   } finally {
     seed.fill(0)
   }
+}
+
+export async function signWalletStake(tx: Omit<Stake, 'publicKey'>, wallet: Wallet): Promise<Uint8Array<ArrayBuffer>> {
+  const seed = await decryptSeed(wallet)
+  try {
+    const { publicKey, secretKey } = deriveKeys(seed)
+    try {
+      if (hex(publicKey) !== hex(wallet.publicKey)) throw new Error('Не удалось проверить сохранённую пару ключей.')
+      return signStake({ ...tx, publicKey }, secretKey)
+    } finally { secretKey.fill(0) }
+  } finally { seed.fill(0) }
 }
 
 function pendingKey(chainId: string, sender: string): string {
