@@ -1223,3 +1223,19 @@ footer {
     font-size: 9px;
   }
 }
+.stake-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; margin: 20px 0; }
+.staking-overview, .staking-operation, .stake-validator { padding: clamp(20px, 3vw, 30px); }
+.staking-operation { margin: 24px 0; }
+.staking-operation h2, .staking-overview p:first-child { margin-top: 0; }
+.stake-values dt { color: var(--muted); font-size: 13px; }
+.stake-values dd { text-align: right; }
+.stake-values { display: grid; gap: 16px; }
+.stake-values div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.stake-values dd { margin: 0; font-weight: 600; }
+.stake-validator details { margin-top: 20px; }
+#stake-form { max-width: 720px; display: grid; gap: 12px; }
+#stake-form[hidden] { display: none; }
+#stake-form input[type="file"] { max-width: 100%; }
+#stake-form select { width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fcfdfb; }
+#stake-form label { font-size: 13px; font-weight: 600; }
+#stake-form > p, #stake-key-import p { margin: 0 0 10px; }

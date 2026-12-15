@@ -3,6 +3,7 @@ import { Api } from './api.ts'
 import { addressPage, blockPage, blocksPage, transactionPage } from './explorer.ts'
 import { action, amount, button, heading, link, message, notice, page } from './view.ts'
 import { walletPage } from './wallet-page.ts'
+import { stakingPage } from './staking-page.ts'
 
 const api = new Api()
 const root = document.querySelector<HTMLDivElement>('#app')!
@@ -11,10 +12,10 @@ let controller = new AbortController()
 root.innerHTML = `<aside class="sidebar">
   <a class="brand" href="#/wallet"><span class="brand-mark">▥</span>блок<span class="brand-dot">.</span></a>
   <p class="sidebar-label">ВАША СЕТЬ</p>
-  <nav aria-label="Главная навигация"><a href="#/wallet" data-nav="wallet"><span>▣</span> Кошелёк</a><a href="#/blocks" data-nav="blocks"><span>▦</span> Обозреватель</a></nav>
+  <nav aria-label="Главная навигация"><a href="#/wallet" data-nav="wallet"><span>▣</span> Кошелёк</a><a href="#/staking" data-nav="staking"><span>◈</span> Стейкинг</a><a href="#/blocks" data-nav="blocks"><span>▦</span> Обозреватель</a></nav>
   <div class="sidebar-bottom"><span class="network-dot"></span><span id="network-label">Подключение к сети</span><small id="network-height">Локальный тестнет</small></div>
 </aside>
-<div class="workspace"><header class="topbar"><span class="eyebrow">УЧЕБНЫЙ БЛОКЧЕЙН</span><span class="testnet-badge">Тестовая сеть</span></header><main><div id="notice" aria-live="polite"></div><div id="page"></div></main><footer>Блок · локальный тестнет<span>4 валидатора · переводы без комиссии</span></footer></div>`
+<div class="workspace"><header class="topbar"><span class="eyebrow">УЧЕБНЫЙ БЛОКЧЕЙН</span><span class="testnet-badge">Тестовая сеть</span></header><main><div id="notice" aria-live="polite"></div><div id="page"></div></main><footer>Блок · локальный тестнет<span>переводы без комиссии</span></footer></div>`
 
 let updatingNetwork = false
 
@@ -54,7 +55,7 @@ async function route(failure?: unknown): Promise<void> {
     .forEach((item) =>
       item.classList.toggle(
         'active',
-        item.dataset.nav === (isWallet ? 'wallet' : 'blocks'),
+        item.dataset.nav === (isWallet ? 'wallet' : kind === 'staking' ? 'staking' : 'blocks'),
       ),
     )
   page().innerHTML = '<div class="card loading">Загружаем данные…</div>'
@@ -62,6 +63,7 @@ async function route(failure?: unknown): Promise<void> {
   try {
     if (extra !== undefined) throw new Error('Страница не найдена.')
     if (isWallet && !value) await walletPage(api, signal, route)
+    else if (kind === 'staking' && !value) await stakingPage(api, signal, route)
     else if (kind === 'blocks' && !value) await blocksPage(api, signal, route)
     else if (kind === 'blocks' && value) await blockPage(value, api, signal)
     else if (kind === 'tx' && value) await transactionPage(value, api, signal, route)
