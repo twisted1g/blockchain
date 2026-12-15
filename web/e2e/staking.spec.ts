@@ -76,7 +76,7 @@ test('staking imports only in memory, signs v3, waits for activation and shares 
   await page.getByRole('button', { name: 'Проверить операцию' }).click()
   await page.getByRole('button', { name: 'Подписать стейкинг' }).click()
   await expect(page.getByRole('heading', { name: 'Операция стейкинга подтверждена' })).toBeVisible()
-  await expect(page.locator('#stake-validators')).toContainText('Взнос 125 ед. на высоте #13')
+  await expect(page.locator('#stake-validators')).toContainText('Взнос 125 MonkeyMoney на высоте #13')
   await page.screenshot({ path: testInfo.outputPath('staking-pending.png'), fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   const width = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }))
@@ -84,7 +84,7 @@ test('staking imports only in memory, signs v3, waits for activation and shares 
   await page.setViewportSize({ width: 1280, height: 720 })
   stage = 2
   await page.getByRole('button', { name: 'Обновить' }).click()
-  await expect(page.locator('#stake-validators')).toContainText('125 ед.')
+  await expect(page.locator('#stake-validators')).toContainText('125 MonkeyMoney')
   await page.getByLabel('Действие').selectOption('unbond')
   await expect(page.locator('#stake-key-import')).toBeHidden()
   await page.getByLabel('Сумма стейка').fill('26')
@@ -105,7 +105,7 @@ test('staking imports only in memory, signs v3, waits for activation and shares 
   confirmed = true
   await page.getByRole('button', { name: 'Проверить результат' }).click()
   await expect(page.getByRole('heading', { name: 'Операция стейкинга подтверждена' })).toBeVisible()
-  await expect(page.locator('#stake-balance')).toHaveText('900 ед.')
+  await expect(page.locator('#stake-balance')).toHaveText('900 MonkeyMoney')
   expect(posts).toBe(3)
   const persisted = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve) => { const r = indexedDB.open('blockchain-wallet-v2'); r.onsuccess = () => resolve(r.result) })

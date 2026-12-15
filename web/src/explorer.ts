@@ -2,7 +2,7 @@ import type { Account, Api, Block } from './api.ts'
 import { address, integer } from './crypto.ts'
 import { history, historySection, txTable } from './history.ts'
 import { executionErrors } from './transfers.ts'
-import { action, amount, button, h, heading, link, message, notice, page, short, time } from './view.ts'
+import { action, amount, coin, button, h, heading, link, message, notice, page, short, time } from './view.ts'
 
 function searchForm(): string {
   return `<form class="search-form" id="search-form"><label class="sr-only" for="search-kind">Искать по</label><select id="search-kind"><option value="blocks">Высота блока</option><option value="tx">Хеш транзакции</option><option value="address">Адрес</option></select><label class="sr-only" for="search">Поиск</label><input id="search" placeholder="Найдите блок, транзакцию или адрес" required autocomplete="off"><button type="submit" class="button primary">Найти <span>↗</span></button></form>`
@@ -111,7 +111,7 @@ export async function transactionPage(
       [
         ...(tx.kind ? [['Операция', tx.kind === 'bond' ? 'Внести стейк' : 'Вывести стейк'], ['Валидатор', `<code class="hash">${h(tx.validator_id)}</code>`]] as [string, string][] : []),
         ['Хеш', `<code class="hash">${tx.hash}</code>`],
-        ['Сумма', tx.amount === undefined ? '—' : `${amount(tx.amount)} ед.`],
+        ['Сумма', tx.amount === undefined ? '—' : `${amount(tx.amount)} ${coin}`],
         [
           'Отправитель',
           tx.sender
@@ -131,7 +131,7 @@ export async function transactionPage(
           'Результат',
           h(
             tx.code === 0
-              ? (tx.kind ? 'Операция включена в блок; изменение стейка и выплата применяются на h+2.' : 'Перевод выполнен')
+              ? (tx.kind ? 'Операция включена в блок. Изменение стейка и возврат средств применяются через 2 блока.' : 'Перевод выполнен')
               : (executionErrors[tx.code] ?? tx.log),
           ),
         ],
@@ -141,7 +141,7 @@ export async function transactionPage(
 }
 
 function addressSummary(account: Account): string {
-  return `<section class="card"><div class="account-address mono hash">${account.address}</div><div class="stats-grid address-stats"><div><p class="subtle">Подтверждённый баланс</p><strong>${amount(account.balance)} <small>ед.</small></strong></div><div><p class="subtle">Следующий nonce</p><strong>${account.nonce}</strong></div><div><p class="subtle">Высота состояния</p><strong>#${account.height}</strong></div></div></section>`
+  return `<section class="card"><div class="account-address mono hash">${account.address}</div><div class="stats-grid address-stats"><div><p class="subtle">Подтверждённый баланс</p><strong>${amount(account.balance)} ${coin}</strong></div><div><p class="subtle">Следующий nonce</p><strong>${account.nonce}</strong></div><div><p class="subtle">Высота состояния</p><strong>#${account.height}</strong></div></div></section>`
 }
 
 export async function addressPage(

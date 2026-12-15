@@ -10,12 +10,12 @@ const root = document.querySelector<HTMLDivElement>('#app')!
 let controller = new AbortController()
 
 root.innerHTML = `<aside class="sidebar">
-  <a class="brand" href="#/wallet"><span class="brand-mark">▥</span>блок<span class="brand-dot">.</span></a>
+  <a class="brand" href="#/wallet" aria-label="BananaChain — кошелёк"><img class="brand-mark" src="/monkey.svg" alt="" width="44" height="44"><span>Banana<span class="brand-chain">Chain</span></span></a>
   <p class="sidebar-label">ВАША СЕТЬ</p>
   <nav aria-label="Главная навигация"><a href="#/wallet" data-nav="wallet"><span>▣</span> Кошелёк</a><a href="#/staking" data-nav="staking"><span>◈</span> Стейкинг</a><a href="#/blocks" data-nav="blocks"><span>▦</span> Обозреватель</a></nav>
-  <div class="sidebar-bottom"><span class="network-dot"></span><span id="network-label">Подключение к сети</span><small id="network-height">Локальный тестнет</small></div>
+  <div class="sidebar-bottom"><span class="network-dot"></span><span id="network-label">Подключение к сети</span><small id="network-height">BananaChain</small></div>
 </aside>
-<div class="workspace"><header class="topbar"><span class="eyebrow">УЧЕБНЫЙ БЛОКЧЕЙН</span><span class="testnet-badge">Тестовая сеть</span></header><main><div id="notice" aria-live="polite"></div><div id="page"></div></main><footer>Блок · локальный тестнет<span>переводы без комиссии</span></footer></div>`
+<div class="workspace"><header class="topbar"><span class="eyebrow">BANANACHAIN <span class="topbar-divider">/</span> ВАШ КОШЕЛЁК В СЕТИ</span><span class="network-badge">MonkeyMoney</span></header><main><div id="notice" aria-live="polite"></div><div id="page"></div></main><footer>BananaChain<span>MonkeyMoney · переводы без комиссии</span></footer></div>`
 
 let updatingNetwork = false
 

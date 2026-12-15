@@ -51,7 +51,7 @@ test('browser transfer survives page and network restart', async ({
       '20',
     )
     await page.reload()
-    await expect(page.locator('#balance')).toHaveText('20 ед.')
+    await expect(page.locator('#balance')).toHaveText('20 MonkeyMoney')
     await page.getByLabel('Адрес получателя', { exact: true }).fill(recipient)
     await page.getByLabel('Сумма перевода').fill('7')
     await page.getByRole('button', { name: 'Продолжить' }).click()
@@ -59,12 +59,12 @@ test('browser transfer survives page and network restart', async ({
     await expect(page.getByText('Перевод подтверждён')).toBeVisible({
       timeout: 30000,
     })
-    await expect(page.locator('#balance')).toHaveText('13 ед.')
+    await expect(page.locator('#balance')).toHaveText('13 MonkeyMoney')
     const txLink = page.locator('#pending a')
     const hash = (await txLink.innerText()).trim()
     expect(hash).toMatch(/^[a-f0-9]{64}$/)
     await receiverPage.reload()
-    await expect(receiverPage.locator('#balance')).toHaveText('7 ед.')
+    await expect(receiverPage.locator('#balance')).toHaveText('7 MonkeyMoney')
     await expect(
       receiverPage.getByText('↙ Входящий', { exact: true }),
     ).toBeVisible()
@@ -85,11 +85,11 @@ test('browser transfer survives page and network restart', async ({
     docker('up', '--no-build', '--wait', '--wait-timeout', '120')
     await page.goto('/#/wallet')
     await expect(page.locator('#wallet-address')).toHaveText(sender)
-    await expect(page.locator('#balance')).toHaveText('13 ед.')
+    await expect(page.locator('#balance')).toHaveText('13 MonkeyMoney')
     await expect(page.getByText('Перевод подтверждён')).toBeVisible()
     await receiverPage.reload()
     await expect(receiverPage.locator('#wallet-address')).toHaveText(recipient)
-    await expect(receiverPage.locator('#balance')).toHaveText('7 ед.')
+    await expect(receiverPage.locator('#balance')).toHaveText('7 MonkeyMoney')
     await expect(
       receiverPage.getByText('↙ Входящий', { exact: true }),
     ).toBeVisible()
