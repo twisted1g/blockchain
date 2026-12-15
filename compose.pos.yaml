@@ -23,6 +23,7 @@ services:
     command: []
     volumes:
       - bootstrap:/bootstrap
+      - wallet:/wallet
       - node0:/nodes/node0
       - node1:/nodes/node1
       - node2:/nodes/node2

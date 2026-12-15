@@ -37,4 +37,17 @@ install_node() (
 for node in node0 node1 node2 node3; do
     install_node "$node"
 done
+
+install_wallet() (
+    template="$bootstrap/node0/wallet.key"
+    if [ ! -e /wallet/sender.key ]; then
+        staging=$(mktemp -d /wallet/.init.XXXXXX)
+        trap 'rm -rf -- "$staging"' EXIT
+        cp "$template" "$staging/sender.key"
+        # Publish without replacing a key created by another initializer.
+        ln "$staging/sender.key" /wallet/sender.key || cmp "$template" /wallet/sender.key
+    fi
+    cmp "$template" /wallet/sender.key
+)
+install_wallet
 touch /bootstrap/ready

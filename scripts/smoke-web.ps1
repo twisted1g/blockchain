@@ -5,44 +5,49 @@ if ($Browser -notin @('chromium', 'firefox', 'webkit')) { throw 'Browser must be
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $webProjectName = 'blockchain-web-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 $settings = @{
-    BC_RPC_PORT_0 = '0'
-    BC_RPC_PORT_1 = '0'
-    BC_RPC_PORT_2 = '0'
-    BC_RPC_PORT_3 = '0'
+    BC_POS_RPC_PORT_0 = '0'
+    BC_POS_RPC_PORT_1 = '0'
+    BC_POS_RPC_PORT_2 = '0'
+    BC_POS_RPC_PORT_3 = '0'
     BC_API_PORT = '0'
     BC_WEB_PORT = '0'
-    BC_GENESIS_ADDRESS = ''
     BC_WEB_URL = $null
     BC_COMPOSE_PROJECT = $webProjectName
     BC_LIVE = '1'
 }
 $previous = @{}
 $testFailed = $false
+function Invoke-Compose {
+    $ErrorActionPreference = 'Continue'
+    docker compose -p $webProjectName @args 2>&1 | ForEach-Object { $_.ToString() }
+    if ($LASTEXITCODE -ne 0) { throw "Web Compose failed: $args" }
+}
+function Test-Browser {
+    $ErrorActionPreference = 'Continue'
+    npm.cmd run test:browser -- --project=$Browser 2>&1 | ForEach-Object { $_.ToString() }
+    if ($LASTEXITCODE -ne 0) { throw 'Browser test failed.' }
+}
 Push-Location -LiteralPath $projectRoot
 try {
     foreach ($name in $settings.Keys) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
     }
-    docker compose -p $webProjectName up --build --wait --wait-timeout 120
-    if ($LASTEXITCODE -ne 0) { throw 'Testnet startup failed.' }
-    $publishedPort = docker compose -p $webProjectName port web 8080
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the web port.' }
+    Invoke-Compose up --build --wait --wait-timeout 240
+    $publishedPort = Invoke-Compose port web 8080
     $env:BC_WEB_URL = 'http://' + $publishedPort.Trim()
     $env:BC_WEB_PORT = ([uri]$env:BC_WEB_URL).Port.ToString()
     Set-Location -LiteralPath (Join-Path $projectRoot 'web')
-    npm.cmd run test:browser -- --project=$Browser
-    if ($LASTEXITCODE -ne 0) { throw 'Browser test failed.' }
+    Test-Browser
 } catch {
     $testFailed = $true
     Set-Location -LiteralPath $projectRoot
-    docker compose -p $webProjectName logs --tail 30
+    try { Invoke-Compose logs --tail 30 } catch { Write-Warning 'Cannot collect web testnet logs.' }
     throw
 } finally {
     try {
         Set-Location -LiteralPath $projectRoot
-        docker compose -p $webProjectName --profile tools down --volumes --rmi all
-        if ($LASTEXITCODE -ne 0) {
+        try { Invoke-Compose --profile tools down --volumes --rmi all } catch {
             if (!$testFailed) { throw 'Testnet cleanup failed.' }
             Write-Warning 'Testnet cleanup also failed.'
         }
