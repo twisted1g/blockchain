@@ -2,8 +2,9 @@
 
 `bcposnode` запускает собственный BFT/PoS-движок, libp2p и операторский HTTP RPC.
 `bcposctl` создаёт кошельки и подписывает переводы и операции стейкинга локально.
-Штатный `compose.yaml` пока запускает CometBFT; PoS использует отдельные каталоги
-и порты. Нужен Go 1.27.5, команды выполняются из корня репозитория.
+Штатный `compose.yaml` запускает PoS с HTTP API и веб-кошельком; `compose.pos.yaml`
+оставляет только узлы и операторские инструменты. Нужен Go 1.27.5,
+команды выполняются из корня репозитория.
 
 ## Четыре валидатора
 
@@ -128,13 +129,15 @@ go run ./cmd/bcposctl --rpc http://127.0.0.1:8091 bond --key pos-extra/wallet.ke
 
 ## Операторский RPC
 
-Отдельный интерфейс PoS не меняет [HTTP API кошелька](API.md): его подключение
-запланировано после приёмки PoS-тестнета. Операторский RPC предоставляет:
+Операторский RPC отделён от [HTTP API кошелька](API.md). `bcapi --backend pos`
+подключает веб-кошелёк и обозреватель к PoS; это штатный режим Compose.
+Операторский RPC предоставляет:
 
 | Метод | Путь |
 | --- | --- |
 | GET | `/healthz`, `/status`, `/validators` |
 | GET | `/accounts/{address}`, `/accounts/{address}/transactions` |
+| GET | `/accounts/{address}/transfers?direction=sender&snapshot=HEIGHT&offset=0&limit=20` |
 | POST | `/transactions`, тело `{"bytes":"BASE64_SIGNED_BYTES"}` |
 | GET | `/transactions/{hash}`, `/blocks/{height}` |
 | GET | `/blocks/{height}/proof/{index}` |
