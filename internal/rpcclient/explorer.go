@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	ctypes "github.com/cometbft/cometbft/rpc/core/types"
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
@@ -13,22 +12,15 @@ import (
 
 	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
+	"github.com/twisted1g/blockchain/internal/nodeapi"
 )
 
 var (
-	ErrNotFound      = errors.New("not found")
-	ErrIndexNotReady = errors.New("transaction index is not ready")
+	ErrNotFound      = nodeapi.ErrNotFound
+	ErrIndexNotReady = nodeapi.ErrIndexNotReady
 )
 
-type Transaction struct {
-	TxResult
-	Index     uint32 `json:"index"`
-	Bytes     []byte `json:"bytes"`
-	Sender    string `json:"sender,omitempty"`
-	Recipient string `json:"recipient,omitempty"`
-	Amount    *int64 `json:"amount,omitempty,string"`
-	Nonce     *int64 `json:"nonce,omitempty,string"`
-}
+type Transaction = nodeapi.Transaction
 
 func transaction(result *ctypes.ResultTx) Transaction {
 	data := []byte(result.Tx)
@@ -61,14 +53,7 @@ func (client *Client) Transaction(ctx context.Context, hash []byte) (Transaction
 	return transaction(result), nil
 }
 
-type Block struct {
-	Height       int64         `json:"height,string"`
-	Hash         string        `json:"hash"`
-	Time         time.Time     `json:"time"`
-	Proposer     string        `json:"proposer"`
-	AppHash      string        `json:"app_hash"`
-	Transactions []Transaction `json:"transactions"`
-}
+type Block = nodeapi.Block
 
 func (client *Client) Block(ctx context.Context, height int64) (Block, error) {
 	status, err := client.Status(ctx)

@@ -2,10 +2,7 @@ package rpcclient
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
@@ -13,6 +10,7 @@ import (
 
 	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
+	"github.com/twisted1g/blockchain/internal/nodeapi"
 )
 
 type Client struct {
@@ -27,12 +25,7 @@ func New(endpoint string) (*Client, error) {
 	return &Client{rpc: rpc}, nil
 }
 
-type Status struct {
-	ChainID        string `json:"chain_id"`
-	Height         int64  `json:"height,string"`
-	EarliestHeight int64  `json:"earliest_height,string"`
-	CatchingUp     bool   `json:"catching_up"`
-}
+type Status = nodeapi.Status
 
 func (client *Client) Status(ctx context.Context) (Status, error) {
 	result, err := client.rpc.Status(ctx)
@@ -68,38 +61,10 @@ func (client *Client) Account(ctx context.Context, address ledger.Address) (ledg
 	return account, response.Height, nil
 }
 
-type TxResult struct {
-	Hash   string `json:"hash"`
-	Height int64  `json:"height,string"`
-	Code   uint32 `json:"code"`
-	Log    string `json:"log"`
-}
+type TxResult = nodeapi.TxResult
 
-func (tx TxResult) Status() string {
-	switch {
-	case tx.Height == 0:
-		return "rejected"
-	case tx.Code != 0:
-		return "failed"
-	default:
-		return "confirmed"
-	}
-}
-
-func ParseTxHash(value string) ([]byte, error) {
-	hash := make([]byte, sha256.Size)
-	if len(value) != hex.EncodedLen(len(hash)) {
-		return nil, errors.New("transaction hash must contain 64 hexadecimal digits")
-	}
-	if _, err := hex.Decode(hash, []byte(value)); err != nil {
-		return nil, errors.New("transaction hash must contain 64 hexadecimal digits")
-	}
-	return hash, nil
-}
-
-func HashTransaction(data []byte) string {
-	return hex.EncodeToString(types.Tx(data).Hash())
-}
+func ParseTxHash(value string) ([]byte, error) { return nodeapi.ParseTxHash(value) }
+func HashTransaction(data []byte) string       { return nodeapi.HashTransaction(data) }
 
 // Broadcast returns the hash even if the node's reply is lost or times out.
 func (client *Client) Broadcast(ctx context.Context, data []byte) (TxResult, error) {

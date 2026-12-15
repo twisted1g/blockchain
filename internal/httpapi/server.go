@@ -13,18 +13,10 @@ import (
 	"time"
 
 	"github.com/twisted1g/blockchain/internal/ledger"
-	"github.com/twisted1g/blockchain/internal/rpcclient"
+	"github.com/twisted1g/blockchain/internal/nodeapi"
 )
 
-type Backend interface {
-	Status(context.Context) (rpcclient.Status, error)
-	Account(context.Context, ledger.Address) (ledger.Account, int64, error)
-	Broadcast(context.Context, []byte) (rpcclient.TxResult, error)
-	Transaction(context.Context, []byte) (rpcclient.Transaction, error)
-	Block(context.Context, int64) (rpcclient.Block, error)
-	IndexedHeight(context.Context, int64) (int64, error)
-	Transfers(context.Context, ledger.Address, string, int64, int, int) ([]rpcclient.Transaction, error)
-}
+type Backend = nodeapi.Backend
 
 type Server struct {
 	backend Backend
@@ -100,9 +92,9 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 func backendError(w http.ResponseWriter, err error) {
 	var timeout net.Error
 	switch {
-	case errors.Is(err, rpcclient.ErrNotFound):
+	case errors.Is(err, nodeapi.ErrNotFound):
 		fail(w, http.StatusNotFound, "not_found", "resource not found")
-	case errors.Is(err, rpcclient.ErrIndexNotReady):
+	case errors.Is(err, nodeapi.ErrIndexNotReady):
 		fail(w, http.StatusServiceUnavailable, "index_not_ready", "transaction index is not ready; retry the request")
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
 		fail(w, http.StatusGatewayTimeout, "upstream_timeout", "node request timed out")
@@ -151,12 +143,12 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request) {
 }
 
 type transactionResponse struct {
-	rpcclient.Transaction
+	nodeapi.Transaction
 	Status string `json:"status"`
 }
 
 func (s *Server) transaction(w http.ResponseWriter, r *http.Request) {
-	hash, err := rpcclient.ParseTxHash(r.PathValue("hash"))
+	hash, err := nodeapi.ParseTxHash(r.PathValue("hash"))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid_hash", "hash must contain 64 hexadecimal digits")
 		return
@@ -211,7 +203,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.backend.Broadcast(r.Context(), data)
 	if err != nil {
-		respond(w, http.StatusAccepted, map[string]string{"hash": rpcclient.HashTransaction(data), "status": "unknown"})
+		respond(w, http.StatusAccepted, map[string]string{"hash": nodeapi.HashTransaction(data), "status": "unknown"})
 		return
 	}
 	status := http.StatusOK
@@ -219,7 +211,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusUnprocessableEntity
 	}
 	respond(w, status, struct {
-		rpcclient.TxResult
+		nodeapi.TxResult
 		Status string `json:"status"`
 	}{result, result.Status()})
 }
