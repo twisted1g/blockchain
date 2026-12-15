@@ -14,6 +14,7 @@ import (
 
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/nodeapi"
+	"github.com/twisted1g/blockchain/internal/pos"
 )
 
 type Backend = nodeapi.Backend
@@ -34,6 +35,7 @@ func New(backend Backend, timeout time.Duration, origins []string) http.Handler 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/status", s.status)
+	mux.HandleFunc("GET /api/v1/staking", s.staking)
 	mux.HandleFunc("GET /api/v1/accounts/{address}", s.account)
 	mux.HandleFunc("GET /api/v1/accounts/{address}/transactions", s.history)
 	mux.HandleFunc("POST /api/v1/transactions", s.broadcast)
@@ -198,8 +200,14 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := ledger.DecodeTransaction(data); err != nil {
-		fail(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction encoding")
-		return
+		if _, stakeErr := pos.ParseStakeTransaction(data); stakeErr != nil {
+			fail(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction encoding")
+			return
+		}
+		if _, ok := s.backend.(nodeapi.StakingBackend); !ok {
+			fail(w, http.StatusBadRequest, "unsupported_transaction", "backend does not support staking")
+			return
+		}
 	}
 	result, err := s.backend.Broadcast(r.Context(), data)
 	if err != nil {
@@ -214,6 +222,20 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 		nodeapi.TxResult
 		Status string `json:"status"`
 	}{result, result.Status()})
+}
+
+func (s *Server) staking(w http.ResponseWriter, r *http.Request) {
+	backend, ok := s.backend.(nodeapi.StakingBackend)
+	if !ok {
+		fail(w, http.StatusNotImplemented, "staking_unavailable", "backend does not support staking")
+		return
+	}
+	state, err := backend.Staking(r.Context())
+	if err != nil {
+		backendError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, state)
 }
 
 func (s *Server) block(w http.ResponseWriter, r *http.Request) {

@@ -33,6 +33,29 @@ type Status struct {
 	CatchingUp     bool   `json:"catching_up"`
 }
 
+type StakingBackend interface {
+	Staking(context.Context) (StakingState, error)
+}
+type StakingState struct {
+	ChainID         string           `json:"chain_id"`
+	NetworkID       string           `json:"network_id"`
+	Height          int64            `json:"height,string"`
+	EffectiveHeight int64            `json:"effective_height,string"`
+	MinimumStake    int64            `json:"minimum_stake,string"`
+	ActivationDelay int64            `json:"activation_delay,string"`
+	Validators      []StakeValidator `json:"validators"`
+}
+type StakeValidator struct {
+	ID               string `json:"id"`
+	PublicKey        string `json:"public_key"`
+	Owner            string `json:"owner"`
+	ActiveStake      int64  `json:"active_stake,string"`
+	VotingPower      int64  `json:"voting_power,string"`
+	PendingKind      uint8  `json:"pending_kind"`
+	PendingAmount    int64  `json:"pending_amount,string"`
+	ActivationHeight int64  `json:"activation_height,string"`
+}
+
 type TxResult struct {
 	Hash   string `json:"hash"`
 	Height int64  `json:"height,string"`
@@ -53,12 +76,14 @@ func (tx TxResult) Status() string {
 
 type Transaction struct {
 	TxResult
-	Index     uint32 `json:"index"`
-	Bytes     []byte `json:"bytes"`
-	Sender    string `json:"sender,omitempty"`
-	Recipient string `json:"recipient,omitempty"`
-	Amount    *int64 `json:"amount,omitempty,string"`
-	Nonce     *int64 `json:"nonce,omitempty,string"`
+	Kind        string `json:"kind,omitempty"`
+	ValidatorID string `json:"validator_id,omitempty"`
+	Index       uint32 `json:"index"`
+	Bytes       []byte `json:"bytes"`
+	Sender      string `json:"sender,omitempty"`
+	Recipient   string `json:"recipient,omitempty"`
+	Amount      *int64 `json:"amount,omitempty,string"`
+	Nonce       *int64 `json:"nonce,omitempty,string"`
 }
 
 type Block struct {

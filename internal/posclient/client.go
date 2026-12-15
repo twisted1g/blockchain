@@ -12,12 +12,34 @@ import (
 	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/nodeapi"
+	"github.com/twisted1g/blockchain/internal/pos"
 	"github.com/twisted1g/blockchain/internal/posnode"
 )
 
 type Client struct{ rpc *posnode.Client }
 
 var _ nodeapi.Backend = (*Client)(nil)
+
+func (c *Client) Staking(ctx context.Context) (nodeapi.StakingState, error) {
+	var response struct {
+		ChainID         string                   `json:"chain_id"`
+		NetworkID       string                   `json:"network_id"`
+		Height          int64                    `json:"height,string"`
+		EffectiveHeight int64                    `json:"effective_height,string"`
+		Items           []nodeapi.StakeValidator `json:"items"`
+	}
+	_, err := c.rpc.Request(ctx, "GET", "/validators", nil, &response)
+	if err != nil {
+		return nodeapi.StakingState{}, err
+	}
+	if _, err := nodeapi.ParseTxHash(response.NetworkID); err != nil || response.ChainID == "" || response.Height < 0 || response.EffectiveHeight != response.Height+1 {
+		return nodeapi.StakingState{}, errors.New("inconsistent PoS staking state")
+	}
+	if response.Items == nil {
+		response.Items = []nodeapi.StakeValidator{}
+	}
+	return nodeapi.StakingState{ChainID: response.ChainID, NetworkID: response.NetworkID, Height: response.Height, EffectiveHeight: response.EffectiveHeight, MinimumStake: pos.MinimumStake, ActivationDelay: pos.StakeDelay, Validators: response.Items}, nil
+}
 
 func New(endpoint string) (*Client, error) {
 	u, err := url.Parse(endpoint)
@@ -78,6 +100,17 @@ func transaction(x posnode.TransactionResponse) (nodeapi.Transaction, error) {
 	}
 	tx := nodeapi.Transaction{TxResult: result(x), Index: x.Index, Bytes: append([]byte{}, x.Bytes...)}
 	nodeapi.DecodeTransfer(&tx)
+	if stake, err := pos.ParseStakeTransaction(x.Bytes); err == nil {
+		tx.Kind = "bond"
+		if stake.Kind == pos.Unbond {
+			tx.Kind = "unbond"
+		}
+		id := pos.IDFromPublicKey(stake.ValidatorKey)
+		tx.ValidatorID = hex.EncodeToString(id[:])
+		tx.Sender = ledger.AddressFromPublicKey(stake.WalletKey).String()
+		tx.Amount = &stake.Amount
+		tx.Nonce = &stake.Nonce
+	}
 	return tx, nil
 }
 

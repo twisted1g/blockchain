@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/twisted1g/blockchain/internal/httpapi"
 	"github.com/twisted1g/blockchain/internal/ledger"
 	"github.com/twisted1g/blockchain/internal/nodeapi"
+	"github.com/twisted1g/blockchain/internal/pos"
 	"github.com/twisted1g/blockchain/internal/posclient"
 	"github.com/twisted1g/blockchain/internal/posnode"
 )
@@ -168,6 +170,53 @@ func TestWalletAPIWithRealPoSNode(t *testing.T) {
 	}
 	if call("GET", "/api/v1/transactions/"+first.Hash, nil, &found) != 200 || found.Status != "confirmed" || !bytes.Equal(found.Bytes, firstRaw) {
 		t.Fatal("transaction lookup lost result")
+	}
+	var staking nodeapi.StakingState
+	if call("GET", "/api/v1/staking", nil, &staking) != 200 || staking.ChainID != status.ChainID || staking.MinimumStake != 100 || staking.ActivationDelay != 2 || len(staking.Validators) != 1 {
+		t.Fatalf("staking metadata: %+v", staking)
+	}
+	var network pos.Hash
+	decoded, err := hex.DecodeString(staking.NetworkID)
+	must(err)
+	copy(network[:], decoded)
+	validator, err := posnode.ReadValidator(filepath.Join(cfg.Home, "validator.key"))
+	must(err)
+	for i, kind := range []uint8{pos.Bond, pos.Unbond} {
+		tx := pos.StakeTransaction{ChainID: status.ChainID, Kind: kind, Amount: 100, Nonce: 3 + int64(i)}
+		copy(tx.ValidatorKey[:], validator.Public().(*mldsa65.PublicKey).Bytes())
+		must(tx.Sign(network, wallet, validator))
+		raw, err := tx.MarshalBinary()
+		must(err)
+		result := submit(raw, 200)
+		var stakeFound nodeapi.Transaction
+		if call("GET", "/api/v1/transactions/"+result.Hash, nil, &stakeFound) != 200 || stakeFound.Kind == "" || stakeFound.ValidatorID == "" || stakeFound.Amount == nil || *stakeFound.Amount != 100 {
+			t.Fatalf("staking explorer data: %+v", stakeFound)
+		}
+		for {
+			if call("GET", "/api/v1/staking", nil, &staking) != 200 {
+				t.Fatal("staking query failed")
+			}
+			if staking.Height >= result.Height+2 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		want := int64(1100)
+		if kind == pos.Unbond {
+			want = 1000
+		}
+		if staking.Validators[0].ActiveStake != want || staking.Validators[0].PendingKind != 0 {
+			t.Fatalf("wrong activated stake: %+v", staking.Validators[0])
+		}
+	}
+	account, _, err = backend.Account(ctx, sender)
+	must(err)
+	if account.Balance != 9986 || account.Nonce != 5 {
+		t.Fatalf("staking refund/nonce: %+v", account)
 	}
 }
 
