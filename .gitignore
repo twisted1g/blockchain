@@ -9,3 +9,11 @@
 /web/playwright-report/
 /.testnet-*/
 /.cache/
+/.bcposnode/
+/pos-testnet/
+/pos-extra/
+*.key
+/bcposnode
+/bcposctl
+/bcposnode.exe
+/bcposctl.exe

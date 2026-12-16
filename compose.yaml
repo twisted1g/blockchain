@@ -1,59 +1,14 @@
-x-local-image: &local-image ${COMPOSE_PROJECT_NAME:-blockchain}-node:local
+name: blockchain-pos
 
-x-validator: &validator
-  image: *local-image
-  pull_policy: never
-  command: [start, --home, /node/home, --rpc.laddr, "tcp://0.0.0.0:26657"]
-  depends_on:
-    init:
-      condition: service_completed_successfully
-  healthcheck:
-    test:
-      - CMD-SHELL
-      - >-
-        wget -q -T 2 -O - http://127.0.0.1:26657/status |
-        jq -es '.[0].result.sync_info | (.latest_block_height | tonumber) > 0 and .catching_up == false'
-        >/dev/null
-    interval: 2s
-    timeout: 3s
-    retries: 30
+include:
+  - compose.pos.yaml
 
 services:
-  init:
-    image: *local-image
-    build: .
-    entrypoint: [sh, /usr/local/bin/init-testnet.sh]
-    command: []
-    environment:
-      BC_GENESIS_ADDRESS: ${BC_GENESIS_ADDRESS:-}
-    volumes:
-      - bootstrap:/bootstrap
-      - wallet:/wallet
-      - node0:/nodes/node0
-      - node1:/nodes/node1
-      - node2:/nodes/node2
-      - node3:/nodes/node3
-  node0:
-    <<: *validator
-    volumes: [node0:/node]
-    ports: ["127.0.0.1:${BC_RPC_PORT_0-26657}:26657"]
-  node1:
-    <<: *validator
-    volumes: [node1:/node]
-    ports: ["127.0.0.1:${BC_RPC_PORT_1-26667}:26657"]
-  node2:
-    <<: *validator
-    volumes: [node2:/node]
-    ports: ["127.0.0.1:${BC_RPC_PORT_2-26677}:26657"]
-  node3:
-    <<: *validator
-    volumes: [node3:/node]
-    ports: ["127.0.0.1:${BC_RPC_PORT_3-26687}:26657"]
   api:
-    image: *local-image
+    image: ${COMPOSE_PROJECT_NAME:-blockchain-pos}-node:local
     pull_policy: never
     entrypoint: [bcapi]
-    command: [--listen, "0.0.0.0:8080", --rpc, "http://node0:26657", --cors-origins, "${BC_API_CORS_ORIGINS:-}"]
+    command: [--listen, "0.0.0.0:8080", --backend, pos, --rpc, "http://node0:8080", --cors-origins, "${BC_API_CORS_ORIGINS:-}"]
     depends_on:
       node0:
         condition: service_healthy
@@ -62,16 +17,9 @@ services:
       test: [CMD, wget, -q, -T, "2", -O, /dev/null, "http://127.0.0.1:8080/healthz"]
       interval: 2s
       timeout: 3s
-      retries: 30
-  cli:
-    profiles: [tools]
-    image: *local-image
-    pull_policy: never
-    entrypoint: [bcctl, --rpc, "http://node0:26657"]
-    command: [--help]
-    volumes: [wallet:/wallet]
+      retries: 60
   web:
-    image: ${COMPOSE_PROJECT_NAME:-blockchain}-web:local
+    image: ${COMPOSE_PROJECT_NAME:-blockchain-pos}-web:local
     build: ./web
     depends_on:
       api:
@@ -89,11 +37,3 @@ services:
       target: source
     command: [go, test, ./...]
     volumes: [wallet:/wallet]
-
-volumes:
-  bootstrap:
-  wallet:
-  node0:
-  node1:
-  node2:
-  node3:

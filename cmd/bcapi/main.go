@@ -13,19 +13,37 @@ import (
 	"time"
 
 	"github.com/twisted1g/blockchain/internal/httpapi"
+	"github.com/twisted1g/blockchain/internal/nodeapi"
+	"github.com/twisted1g/blockchain/internal/posclient"
 	"github.com/twisted1g/blockchain/internal/rpcclient"
 )
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
-	rpc := flag.String("rpc", "http://127.0.0.1:26657", "CometBFT RPC URL")
+	rpc := flag.String("rpc", "", "node RPC URL (default depends on backend)")
+	engine := flag.String("backend", "pos", "node backend: pos or cometbft")
 	timeout := flag.Duration("timeout", 15*time.Second, "node request timeout")
 	origins := flag.String("cors-origins", "", "comma-separated allowed browser origins")
 	flag.Parse()
 	if *timeout <= 0 {
 		log.Fatal("timeout must be positive")
 	}
-	client, err := rpcclient.New(*rpc)
+	var client nodeapi.Backend
+	var err error
+	switch *engine {
+	case "pos":
+		if *rpc == "" {
+			*rpc = "http://127.0.0.1:8081"
+		}
+		client, err = posclient.New(*rpc)
+	case "cometbft":
+		if *rpc == "" {
+			*rpc = "http://127.0.0.1:26657"
+		}
+		client, err = rpcclient.New(*rpc)
+	default:
+		log.Fatal("backend must be pos or cometbft")
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

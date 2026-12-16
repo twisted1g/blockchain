@@ -10,7 +10,7 @@ import (
 
 	"github.com/twisted1g/blockchain/internal/api"
 	"github.com/twisted1g/blockchain/internal/ledger"
-	"github.com/twisted1g/blockchain/internal/rpcclient"
+	"github.com/twisted1g/blockchain/internal/nodeapi"
 )
 
 type cursor struct {
@@ -84,7 +84,7 @@ func (s *Server) blocks(w http.ResponseWriter, r *http.Request) {
 		page.Height = status.Height
 		page.NextHeight = status.Height
 	}
-	items := make([]rpcclient.Block, 0, limit)
+	items := make([]nodeapi.Block, 0, limit)
 	firstHeight := max(1, status.EarliestHeight)
 	for len(items) < limit && page.NextHeight >= firstHeight {
 		block, err := s.backend.Block(r.Context(), page.NextHeight)
@@ -100,9 +100,9 @@ func (s *Server) blocks(w http.ResponseWriter, r *http.Request) {
 		next = encodeCursor(page)
 	}
 	respond(w, http.StatusOK, struct {
-		Items  []rpcclient.Block `json:"items"`
-		Height int64             `json:"snapshot_height,string"`
-		Next   string            `json:"next_cursor"`
+		Items  []nodeapi.Block `json:"items"`
+		Height int64           `json:"snapshot_height,string"`
+		Next   string          `json:"next_cursor"`
 	}{items, page.Height, next})
 }
 
@@ -136,10 +136,10 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		page.Height = height
 	}
 	if height < page.Height {
-		backendError(w, rpcclient.ErrIndexNotReady)
+		backendError(w, nodeapi.ErrIndexNotReady)
 		return
 	}
-	var sent, received []rpcclient.Transaction
+	var sent, received []nodeapi.Transaction
 	if !page.SenderDone {
 		sent, err = s.backend.Transfers(r.Context(), address, api.TransferSender, page.Height, page.Sender, limit+1)
 		if err != nil {
@@ -157,7 +157,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	items := make([]transactionResponse, 0, limit)
 	i, j := 0, 0
 	for len(items) < limit && (i < len(sent) || j < len(received)) {
-		var tx rpcclient.Transaction
+		var tx nodeapi.Transaction
 		switch {
 		case i < len(sent) && j < len(received) && sent[i].Height == received[j].Height && sent[i].Index == received[j].Index:
 			tx = sent[i]
@@ -187,6 +187,6 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	}{items, page.Height, next})
 }
 
-func newer(a, b rpcclient.Transaction) bool {
+func newer(a, b nodeapi.Transaction) bool {
 	return a.Height > b.Height || a.Height == b.Height && a.Index > b.Index
 }
