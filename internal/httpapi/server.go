@@ -35,6 +35,7 @@ func New(backend Backend, timeout time.Duration, origins []string) http.Handler 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/status", s.status)
+	mux.HandleFunc("GET /api/v1/topology", s.topology)
 	mux.HandleFunc("GET /api/v1/staking", s.staking)
 	mux.HandleFunc("GET /api/v1/accounts/{address}", s.account)
 	mux.HandleFunc("GET /api/v1/accounts/{address}/transactions", s.history)
@@ -125,6 +126,20 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, status)
+}
+
+func (s *Server) topology(w http.ResponseWriter, r *http.Request) {
+	backend, ok := s.backend.(nodeapi.TopologyBackend)
+	if !ok {
+		fail(w, http.StatusNotImplemented, "topology_unavailable", "topology requires the PoS backend")
+		return
+	}
+	snapshot, err := backend.Topology(r.Context())
+	if err != nil {
+		backendError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, snapshot)
 }
 
 func (s *Server) account(w http.ResponseWriter, r *http.Request) {

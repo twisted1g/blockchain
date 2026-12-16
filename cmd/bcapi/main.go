@@ -24,6 +24,11 @@ func main() {
 	engine := flag.String("backend", "pos", "node backend: pos or cometbft")
 	timeout := flag.Duration("timeout", 15*time.Second, "node request timeout")
 	origins := flag.String("cors-origins", "", "comma-separated allowed browser origins")
+	var topologyNodes []string
+	flag.Func("topology-node", "monitored PoS node as name=RPC_URL (repeatable)", func(value string) error {
+		topologyNodes = append(topologyNodes, value)
+		return nil
+	})
 	flag.Parse()
 	if *timeout <= 0 {
 		log.Fatal("timeout must be positive")
@@ -35,8 +40,15 @@ func main() {
 		if *rpc == "" {
 			*rpc = "http://127.0.0.1:8081"
 		}
-		client, err = posclient.New(*rpc)
+		primary, primaryErr := posclient.New(*rpc)
+		if primaryErr != nil {
+			log.Fatal(primaryErr)
+		}
+		client, err = posclient.NewNetwork(primary, topologyNodes)
 	case "cometbft":
+		if len(topologyNodes) != 0 {
+			log.Fatal("topology-node requires the pos backend")
+		}
 		if *rpc == "" {
 			*rpc = "http://127.0.0.1:26657"
 		}
