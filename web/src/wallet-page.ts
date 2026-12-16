@@ -22,7 +22,7 @@ const outcomeLabels = {
   failed: 'Ошибка исполнения',
   unknown: 'Подтверждение пока неизвестно',
 }
-function pendingMarkup(pending: Pending, connected = true): string {
+export function pendingMarkup(pending: Pending, connected = true): string {
   const color =
     pending.status === 'confirmed'
       ? 'success'
@@ -41,7 +41,9 @@ function pendingMarkup(pending: Pending, connected = true): string {
         : (executionErrors[pending.result?.code ?? 0] ??
           pending.result?.log ??
           'Запрос отклонён. Обновите данные перед следующей отправкой.')
-  return `<div class="transfer-result ${color}"><span class="eyebrow">ПОСЛЕДНИЙ ПЕРЕВОД · ${h(pending.chainId)}</span><h3>${outcomeLabels[pending.status]}</h3><p>${amount(BigInt(pending.amount))} единиц → ${h(short(pending.recipient))}</p><p>${link(`tx/${pending.hash}`, pending.hash, 'mono hash')}</p>${note ? `<p class="small">${h(note)}</p>` : ''}${controls}</div>`
+  const staking = pending.kind !== undefined
+  const label = staking ? { confirmed: 'Операция стейкинга подтверждена', rejected: 'Операция стейкинга отклонена', failed: 'Ошибка исполнения стейкинга', unknown: 'Подтверждение пока неизвестно' }[pending.status] : outcomeLabels[pending.status]
+  return `<div class="transfer-result ${color}"><span class="eyebrow">${staking ? 'ПОСЛЕДНИЙ СТЕЙКИНГ' : 'ПОСЛЕДНИЙ ПЕРЕВОД'} · ${h(pending.chainId)}</span><h3>${label}</h3><p>${staking ? (pending.kind === 'bond' ? 'Внести' : 'Вывести') + ' ' : ''}${amount(BigInt(pending.amount))} единиц → ${h(short(pending.recipient))}</p><p>${link(`tx/${pending.hash}`, pending.hash, 'mono hash')}</p>${note ? `<p class="small">${h(note)}</p>` : ''}${controls}</div>`
 }
 
 function walletAddress(owner: string): string {
@@ -145,6 +147,11 @@ export async function walletPage(
   action('check-pending', async () => {
     if (!pending) return
     try {
+      if (pending.networkId) {
+        const state = await api.staking(signal)
+        if (state.network_id !== pending.networkId || state.chain_id !== pending.chainId)
+          throw new Error('Сохранённая операция относится к другой сети.')
+      }
       const found = await api.transaction(pending.hash, signal)
       await savePending({ ...pending, status: found.status, result: found })
       if (!signal.aborted) await refresh()

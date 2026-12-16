@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -110,10 +111,12 @@ func (n *Node) rpcHandler() http.Handler {
 			return 0
 		})
 		writeJSON(w, 200, struct {
+			ChainID         string          `json:"chain_id"`
+			NetworkID       string          `json:"network_id"`
 			Height          int64           `json:"height,string"`
 			EffectiveHeight int64           `json:"effective_height,string"`
 			Items           []ValidatorInfo `json:"items"`
-		}{state.Height(), h.Height(), items})
+		}{state.ChainID(), fmt.Sprintf("%x", state.NetworkID()), state.Height(), h.Height(), items})
 	})
 	mux.HandleFunc("POST /transactions", func(w http.ResponseWriter, r *http.Request) {
 		typeBytes, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

@@ -13,6 +13,14 @@ export const executionErrors: Record<number, string> = {
   6: 'Nonce уже использован или изменился. Обновите баланс.',
   7: 'Недостаточно средств.',
   8: 'Превышен допустимый диапазон числа.',
+  9: 'Ключ валидатора принадлежит другому кошельку.',
+  10: 'Неверная подпись владения ключом валидатора.',
+  11: 'У валидатора уже есть ожидающая операция стейкинга.',
+  12: 'Стейк или остаток после вывода меньше минимального.',
+  13: 'Недостаточно активного стейка.',
+  14: 'Операция нарушает допустимое число активных валидаторов.',
+  15: 'Валидатор не зарегистрирован.',
+  16: 'Конфликт идентификаторов валидаторов.',
 }
 
 async function requireChain(api: Api, chainId: string): Promise<void> {
@@ -30,6 +38,11 @@ export async function retryTransfer(api: Api, pending: Pending): Promise<void> {
   const saved = await loadPending(pending.chainId, pending.sender)
   if (saved?.hash !== pending.hash || saved.status !== 'unknown') return
   await requireChain(api, saved.chainId)
+  if (saved.networkId) {
+    const state = await api.staking()
+    if (state.network_id !== saved.networkId || state.chain_id !== saved.chainId)
+      throw new Error('Сеть изменилась. Сохранённая операция относится к другому genesis.')
+  }
   try {
     await recordResult(saved, await api.transaction(saved.hash))
   } catch (error) {
@@ -64,11 +77,15 @@ export async function sendTransfer(
     hash: await digest(bytes),
     status: 'unknown',
   }
+  await broadcastPending(api, pending)
+}
+
+export async function broadcastPending(api: Api, pending: Pending): Promise<void> {
   await savePending(pending, true)
 
   let result: TxResult
   try {
-    result = await api.broadcast(bytes)
+    result = await api.broadcast(pending.bytes)
   } catch (error) {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       await recordResult(pending, { hash: pending.hash, status: 'rejected', log: error.message })

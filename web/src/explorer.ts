@@ -103,12 +103,13 @@ export async function transactionPage(
   page().innerHTML =
     heading(
       'ОБОЗРЕВАТЕЛЬ / ТРАНЗАКЦИЯ',
-      'Детали перевода',
+      tx.kind ? 'Детали стейкинга' : 'Детали перевода',
       'Подпись, участники и результат исполнения.',
       button('↻ Проверить снова', 'refresh-tx'),
     ) +
     `<section class="card"><div class="section-heading"><h2>Транзакция</h2><span class="chip ${tx.code ? 'bad' : ''}">${tx.code ? `Ошибка ${tx.code}` : 'Подтверждено'}</span></div>${details(
       [
+        ...(tx.kind ? [['Операция', tx.kind === 'bond' ? 'Внести стейк' : 'Вывести стейк'], ['Валидатор', `<code class="hash">${h(tx.validator_id)}</code>`]] as [string, string][] : []),
         ['Хеш', `<code class="hash">${tx.hash}</code>`],
         ['Сумма', tx.amount === undefined ? '—' : `${amount(tx.amount)} ед.`],
         [
@@ -130,7 +131,7 @@ export async function transactionPage(
           'Результат',
           h(
             tx.code === 0
-              ? 'Перевод выполнен'
+              ? (tx.kind ? 'Операция включена в блок; изменение стейка и выплата применяются на h+2.' : 'Перевод выполнен')
               : (executionErrors[tx.code] ?? tx.log),
           ),
         ],
