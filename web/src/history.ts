@@ -1,5 +1,5 @@
 import type { Api, Page, Transaction } from './api.ts'
-import { action, amount, button, h, link, message, short } from './view.ts'
+import { action, amount, coin, button, h, link, message, short } from './view.ts'
 
 export function txTable(items: Transaction[], owner?: string): string {
   if (!items.length)
@@ -19,7 +19,7 @@ export function txTable(items: Transaction[], owner?: string): string {
     return `<tr>
       <td>${link(`tx/${tx.hash}`, short(tx.hash), 'mono')}<small>${status}</small></td>
       <td>${participants}</td>
-      <td class="number ${incoming ? 'positive' : ''}">${value}<small>единиц</small></td>
+      <td class="number ${incoming ? 'positive' : ''}">${value}${coin}</td>
       <td>${link(`blocks/${tx.height}`, `#${tx.height}`)}</td>
     </tr>`
   })

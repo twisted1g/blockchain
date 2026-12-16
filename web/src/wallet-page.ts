@@ -3,7 +3,7 @@ import type { Account, Api, Status } from './api.ts'
 import { address, integer, publicAddress } from './crypto.ts'
 import { history, historySection } from './history.ts'
 import { executionErrors, retryTransfer, sendTransfer } from './transfers.ts'
-import { action, amount, button, h, heading, link, message, notice, page, short } from './view.ts'
+import { action, amount, coin, button, h, heading, link, message, notice, page, short } from './view.ts'
 import {
   checkSupport,
   createWallet,
@@ -43,7 +43,7 @@ export function pendingMarkup(pending: Pending, connected = true): string {
           'Запрос отклонён. Обновите данные перед следующей отправкой.')
   const staking = pending.kind !== undefined
   const label = staking ? { confirmed: 'Операция стейкинга подтверждена', rejected: 'Операция стейкинга отклонена', failed: 'Ошибка исполнения стейкинга', unknown: 'Подтверждение пока неизвестно' }[pending.status] : outcomeLabels[pending.status]
-  return `<div class="transfer-result ${color}"><span class="eyebrow">${staking ? 'ПОСЛЕДНИЙ СТЕЙКИНГ' : 'ПОСЛЕДНИЙ ПЕРЕВОД'} · ${h(pending.chainId)}</span><h3>${label}</h3><p>${staking ? (pending.kind === 'bond' ? 'Внести' : 'Вывести') + ' ' : ''}${amount(BigInt(pending.amount))} единиц → ${h(short(pending.recipient))}</p><p>${link(`tx/${pending.hash}`, pending.hash, 'mono hash')}</p>${note ? `<p class="small">${h(note)}</p>` : ''}${controls}</div>`
+  return `<div class="transfer-result ${color}"><span class="eyebrow">${staking ? 'ПОСЛЕДНИЙ СТЕЙКИНГ' : 'ПОСЛЕДНИЙ ПЕРЕВОД'} · ${h(pending.chainId)}</span><h3>${label}</h3><p>${staking ? (pending.kind === 'bond' ? 'Внести' : 'Вывести') + ' ' : ''}${amount(BigInt(pending.amount))} ${coin} → ${h(short(pending.recipient))}</p><p>${link(`tx/${pending.hash}`, pending.hash, 'mono hash')}</p>${note ? `<p class="small">${h(note)}</p>` : ''}${controls}</div>`
 }
 
 function walletAddress(owner: string): string {
@@ -69,7 +69,7 @@ export async function walletPage(
     heading(
       'ЛИЧНЫЙ КАБИНЕТ',
       'Мой кошелёк',
-      'Ваши средства и переводы в локальной сети.',
+      'Ваши MonkeyMoney, переводы и история операций.',
     ) + '<div class="card loading">Открываем кошелёк…</div>'
   checkSupport()
   const wallet = await loadWallet()
@@ -79,9 +79,9 @@ export async function walletPage(
       heading(
         'ЛИЧНЫЙ КАБИНЕТ',
         'Мой кошелёк',
-        'Ваши средства и переводы в локальной сети.',
+        'Ваши MonkeyMoney, переводы и история операций.',
       ) +
-      `<section class="card welcome"><div class="welcome-symbol">▥</div><p class="eyebrow">НАЧНИТЕ С КОШЕЛЬКА</p><h2>Ваша точка входа в сеть</h2><p>Создайте кошелёк, пополните его тестовыми единицами<br class="desktop-only"> и отправьте первый перевод.</p>${button('Создать кошелёк <span>↗</span>', 'create-wallet', 'button primary')}<p class="small subtle">Ключ хранится только в этом браузере. Очистка данных сайта приведёт к потере доступа к кошельку.</p></section>`
+      `<section class="card welcome"><img class="welcome-mascot" src="/monkey.svg" alt="Дружелюбная обезьяна BananaChain" width="96" height="96"><p class="eyebrow">ДОБРО ПОЖАЛОВАТЬ В BANANACHAIN</p><h2>Ваши MonkeyMoney — под рукой</h2><p>Создайте кошелёк, пополните его MonkeyMoney<br class="desktop-only"> и отправьте первый перевод.</p>${button('Создать кошелёк <span>↗</span>', 'create-wallet', 'button primary')}<p class="small subtle">Ключ хранится только в этом браузере. Очистка данных сайта приведёт к потере доступа к кошельку.</p></section>`
     action('create-wallet', async () => {
       await createWallet()
       if (!signal.aborted) await refresh()
@@ -122,13 +122,13 @@ export async function walletPage(
     heading(
       'ЛИЧНЫЙ КАБИНЕТ',
       'Мой кошелёк',
-      'Ваши средства и переводы в локальной сети.',
+      'Ваши MonkeyMoney, переводы и история операций.',
       button('↻ Обновить', 'refresh-wallet'),
     ) +
     `<div class="wallet-grid">
       <section class="balance-card"><p class="eyebrow">ДОСТУПНЫЙ БАЛАНС</p>
-        <div class="balance" id="balance">${amount(account.balance)} <span>ед.</span></div>
-        <span class="balance-caption">Тестовые единицы · без комиссии</span>
+        <div class="balance" id="balance">${amount(account.balance)} ${coin}</div>
+        <span class="balance-caption">MonkeyMoney · ваша монета в BananaChain</span>
         ${walletAddress(owner)}
         <div class="balance-meta"><span>Сеть <b>${h(status.chain_id)}</b></span><span>Блок <b>${amount(account.height)}</b></span></div></section>
       <section class="card transfer-card">
@@ -136,12 +136,12 @@ export async function walletPage(
         <form id="transfer-form">
           <label for="recipient">Адрес получателя</label>
           <input id="recipient" name="recipient" autocomplete="off" placeholder="64 символа адреса" required minlength="64" maxlength="64" pattern="[0-9a-fA-F]{64}">
-          <label for="amount">Сумма перевода</label><div class="amount-input"><input id="amount" name="amount" inputmode="numeric" autocomplete="off" placeholder="0" required pattern="[0-9]+"><span>ед.</span></div><p class="small subtle">Комиссия сети <strong>0 ед.</strong></p>
+          <label for="amount">Сумма перевода</label><div class="amount-input"><input id="amount" name="amount" inputmode="numeric" autocomplete="off" placeholder="0" required pattern="[0-9]+"><span>${coin}</span></div><p class="small subtle">Комиссия сети <strong>0 ${coin}</strong></p>
           <button class="button primary" type="submit" ${pending?.status === 'unknown' ? 'disabled' : ''}>Продолжить <span>→</span></button>
         </form><div id="review"></div>
       </section>
     </div>
-    <div id="pending">${pending ? pendingMarkup(pending) : ''}</div>${account.balance === 0n ? '<p class="funding-hint">Для пополнения скопируйте адрес и отправьте на него тестовые единицы через CLI.</p>' : ''}${historySection()}`
+    <div id="pending">${pending ? pendingMarkup(pending) : ''}</div>${account.balance === 0n ? '<p class="funding-hint">Чтобы получить MonkeyMoney, скопируйте адрес кошелька и передайте его отправителю.</p>' : ''}${historySection()}`
   action('refresh-wallet', refresh)
   bindCopyAddress(owner, signal)
   action('check-pending', async () => {
@@ -201,7 +201,7 @@ export async function walletPage(
       if (value > account.balance)
         throw new Error('Недостаточно средств для перевода.')
       document.querySelector('#review')!.innerHTML =
-        `<div class="review"><p class="eyebrow">ПРОВЕРЬТЕ ПЕРЕВОД</p><h3>${amount(value)} ед.</h3><p class="mono hash">${recipient}</p><p class="small subtle">Сеть ${h(status.chain_id)} · комиссия 0 ед.</p><div class="button-row">${button('Подписать и отправить', 'confirm-transfer', 'button primary')}${button('Изменить', 'cancel-transfer', 'text-button')}</div></div>`
+        `<div class="review"><p class="eyebrow">ПРОВЕРЬТЕ ПЕРЕВОД</p><h3>${amount(value)} ${coin}</h3><p class="mono hash">${recipient}</p><p class="small subtle">Сеть ${h(status.chain_id)} · комиссия 0 ${coin}</p><div class="button-row">${button('Подписать и отправить', 'confirm-transfer', 'button primary')}${button('Изменить', 'cancel-transfer', 'text-button')}</div></div>`
       document.querySelector<HTMLFormElement>('#transfer-form')!.hidden = true
       action('cancel-transfer', async () => {
         document.querySelector('#review')!.innerHTML = ''

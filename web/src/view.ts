@@ -1,5 +1,7 @@
 import { ApiError } from './api.ts'
 
+export const coin = '<span class="coin" title="MonkeyMoney"><img src="/banana-coin.svg" alt="" width="24" height="24"><span class="sr-only">MonkeyMoney</span></span>'
+
 const numberFormat = new Intl.NumberFormat('ru-RU')
 const dateFormat = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',

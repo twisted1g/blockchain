@@ -15,7 +15,7 @@ export function validateStake(state: StakingState, owner: string, key: string, k
   if (kind === 'bond') {
     if (amount > balance) throw new Error('Недостаточно свободных средств для стейкинга.')
     if ((!validator || validator.active_stake === 0n) && amount < state.minimum_stake)
-      throw new Error(`Минимальный вход — ${state.minimum_stake} единиц.`)
+      throw new Error(`Минимальный вход — ${state.minimum_stake} MonkeyMoney.`)
   } else {
     if (!validator || amount > validator.active_stake) throw new Error('Недостаточно активного стейка.')
     const remaining = validator.active_stake - amount
