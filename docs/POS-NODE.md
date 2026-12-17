@@ -136,6 +136,7 @@ go run ./cmd/bcposctl --rpc http://127.0.0.1:8091 bond --key pos-extra/wallet.ke
 | Метод | Путь |
 | --- | --- |
 | GET | `/healthz`, `/status`, `/validators` |
+| GET | `/diagnostics` |
 | GET | `/accounts/{address}`, `/accounts/{address}/transactions` |
 | GET | `/accounts/{address}/transfers?direction=sender&snapshot=HEIGHT&offset=0&limit=20` |
 | POST | `/transactions`, тело `{"bytes":"BASE64_SIGNED_BYTES"}` |
@@ -146,6 +147,12 @@ go run ./cmd/bcposctl --rpc http://127.0.0.1:8091 bond --key pos-extra/wallet.ke
 `snapshot`, `before_height` и `before_index`. Приём транзакции возвращает
 `pending`, результат блока — `confirmed` или `failed`, отказ при приёме —
 `rejected`. Приватные ключи RPC не получает. Запросы с браузерным Origin запрещены.
+
+`GET /diagnostics` возвращает снимок одного узла. В нём есть идентификатор
+сети, Peer ID, активные пиры, подтверждённая вершина, высота голосования, раунд,
+шаг консенсуса и вес голосов за текущее предложение. `bcapi` опрашивает этот
+маршрут на каждом настроенном узле и строит общую карту.
+[Контракт карты сети](API.md#карта-сети-pos)
 
 ## Проверки
 
