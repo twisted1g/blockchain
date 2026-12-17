@@ -8,7 +8,19 @@ services:
     image: ${COMPOSE_PROJECT_NAME:-blockchain-pos}-node:local
     pull_policy: never
     entrypoint: [bcapi]
-    command: [--listen, "0.0.0.0:8080", --backend, pos, --rpc, "http://node0:8080", --cors-origins, "${BC_API_CORS_ORIGINS:-}"]
+    command:
+      - --listen
+      - "0.0.0.0:8080"
+      - --backend
+      - pos
+      - --rpc
+      - "http://node0:8080"
+      - --cors-origins
+      - "${BC_API_CORS_ORIGINS:-}"
+      - --topology-node=node0=http://node0:8080
+      - --topology-node=node1=http://node1:8080
+      - --topology-node=node2=http://node2:8080
+      - --topology-node=node3=http://node3:8080
     depends_on:
       node0:
         condition: service_healthy

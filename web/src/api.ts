@@ -27,6 +27,30 @@ export interface Status {
   earliest_height: bigint
   catching_up: boolean
 }
+export interface TopologyNodeState {
+  network_id: string
+  peer_id: string
+  active_peers: string[]
+  height: bigint
+  tip_id: string
+  app_hash: string
+  catching_up: boolean
+  consensus_height: bigint
+  round: number
+  step: number
+  validator_id?: string
+  voting_power: bigint
+  total_power: bigint
+  quorum: bigint
+  proposer: string
+  proposal?: string
+  prevote_power: bigint
+  precommit_power: bigint
+}
+export interface Topology {
+  nodes: { name: string; state: TopologyNodeState | null }[]
+  links: { from: string; to: string }[]
+}
 export interface Account {
   address: string
   balance: bigint
@@ -114,6 +138,37 @@ function signedInteger(value: unknown): bigint {
 function list<T>(value: unknown, decode: (item: unknown) => T): T[] {
   if (!Array.isArray(value)) throw new Error('Некорректный ответ API.')
   return value.map(decode)
+}
+
+function validatorIdentifier(value: unknown): string {
+  const id = text(value)
+  if (!/^[0-9a-f]{40}$/.test(id)) throw new Error('Некорректный идентификатор валидатора.')
+  return id
+}
+
+function topologyState(value: unknown): TopologyNodeState {
+  const raw = object(value)
+  if (typeof raw.catching_up !== 'boolean') throw new Error('Некорректный ответ API.')
+  return {
+    network_id: address(text(raw.network_id)),
+    peer_id: text(raw.peer_id),
+    active_peers: list(raw.active_peers, text),
+    height: integer(text(raw.height)),
+    tip_id: address(text(raw.tip_id)),
+    app_hash: address(text(raw.app_hash)),
+    catching_up: raw.catching_up,
+    consensus_height: integer(text(raw.consensus_height), 1n),
+    round: number(raw.round),
+    step: number(raw.step),
+    ...(raw.validator_id === undefined ? {} : { validator_id: validatorIdentifier(raw.validator_id) }),
+    voting_power: integer(text(raw.voting_power)),
+    total_power: integer(text(raw.total_power), 1n),
+    quorum: integer(text(raw.quorum), 1n),
+    proposer: validatorIdentifier(raw.proposer),
+    ...(raw.proposal === undefined ? {} : { proposal: address(text(raw.proposal)) }),
+    prevote_power: integer(text(raw.prevote_power)),
+    precommit_power: integer(text(raw.precommit_power)),
+  }
 }
 
 function result(value: unknown): TxResult {
@@ -240,6 +295,20 @@ export class Api {
       height: integer(text(raw.height)),
       earliest_height: integer(text(raw.earliest_height)),
       catching_up: raw.catching_up,
+    }
+  }
+
+  async topology(signal?: AbortSignal): Promise<Topology> {
+    const raw = object(await this.request('/topology', { signal }))
+    return {
+      nodes: list(raw.nodes, (value) => {
+        const node = object(value)
+        return { name: text(node.name), state: node.state === null ? null : topologyState(node.state) }
+      }),
+      links: list(raw.links, (value) => {
+        const edge = object(value)
+        return { from: text(edge.from), to: text(edge.to) }
+      }),
     }
   }
 

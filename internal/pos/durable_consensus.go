@@ -29,6 +29,10 @@ type ConsensusView struct {
 func (d *DurableConsensus) View() (ConsensusView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.viewLocked()
+}
+
+func (d *DurableConsensus) viewLocked() (ConsensusView, error) {
 	if d.failed != nil {
 		return ConsensusView{}, d.failed
 	}
@@ -40,6 +44,50 @@ func (d *DurableConsensus) View() (ConsensusView, error) {
 		return ConsensusView{}, err
 	}
 	return ConsensusView{State: e.base, TipID: e.parent, Height: e.height.Height(), Round: e.round, Step: e.step}, nil
+}
+
+type ConsensusInspection struct {
+	ConsensusView
+	ValidatorID    *ValidatorID
+	VotingPower    int64
+	TotalPower     int64
+	Quorum         int64
+	Proposer       ValidatorID
+	Proposal       *Hash
+	PrevotePower   int64
+	PrecommitPower int64
+}
+
+// Inspect captures the node's local view of one height and round under the
+// consensus lock. Vote weights refer to the observed proposal for that round.
+func (d *DurableConsensus) Inspect() (ConsensusInspection, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	view, err := d.viewLocked()
+	if err != nil {
+		return ConsensusInspection{}, err
+	}
+	e := d.engine
+	set := e.height.set
+	proposer, err := set.Proposer(e.base.NetworkID(), view.Height, view.Round)
+	if err != nil {
+		return ConsensusInspection{}, err
+	}
+	result := ConsensusInspection{ConsensusView: view, Proposer: proposer, TotalPower: set.Weight(), Quorum: set.Quorum()}
+	if e.key != nil {
+		id := e.id
+		result.ValidatorID = &id
+		if validator, ok := set.Lookup(id); ok {
+			result.VotingPower = validator.Stake
+		}
+	}
+	if r := e.rounds[view.Round]; r != nil && r.proposal != nil {
+		id := r.proposal.Proposal.BlockID
+		result.Proposal = &id
+		result.PrevotePower = e.blockWeight(view.Round, Prevote, id)
+		result.PrecommitPower = e.blockWeight(view.Round, Precommit, id)
+	}
+	return result, nil
 }
 
 func (d *DurableConsensus) Position() (int64, uint32, ConsensusStep, error) {

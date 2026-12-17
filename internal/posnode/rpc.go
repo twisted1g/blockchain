@@ -68,6 +68,14 @@ func (n *Node) rpcHandler() http.Handler {
 		}
 		writeJSON(w, 200, status)
 	})
+	mux.HandleFunc("GET /diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		result, err := n.diagnostics()
+		if err != nil {
+			rpcError(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
 	mux.HandleFunc("GET /accounts/{address}", func(w http.ResponseWriter, r *http.Request) {
 		address, err := ledger.ParseAddress(r.PathValue("address"))
 		if err != nil {

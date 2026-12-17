@@ -60,6 +60,12 @@ func TestDurableConsensusRetryAfterSQLRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inspection, err := node.Inspect()
+	if err != nil || inspection.Step != StepCommit || inspection.State.Height() != 0 ||
+		inspection.Proposal == nil || *inspection.Proposal != proposal.BlockID ||
+		inspection.PrevotePower != 1000 || inspection.PrecommitPower != 1000 || inspection.Quorum != 667 {
+		t.Fatalf("incorrect diagnostics during durable commit: %+v, %v", inspection, err)
+	}
 	if _, err := store.db.Exec("DROP TRIGGER reject_snapshot"); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +79,11 @@ func TestDurableConsensusRetryAfterSQLRollback(t *testing.T) {
 	}
 	if node.engine.height.Height() != 2 {
 		t.Fatal("engine did not advance after durable commit")
+	}
+	inspection, err = node.Inspect()
+	if err != nil || inspection.Height != 2 || inspection.Proposal != nil ||
+		inspection.PrevotePower != 0 || inspection.PrecommitPower != 0 {
+		t.Fatalf("diagnostics leaked the previous round's proposal or votes: %+v, %v", inspection, err)
 	}
 	saved, err = journal.Load()
 	if err != nil || saved.Height != 2 || len(saved.OwnVotes) != 0 {
